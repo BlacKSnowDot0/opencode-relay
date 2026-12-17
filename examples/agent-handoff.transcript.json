@@ -1,0 +1,16 @@
+{
+  "$schema": "../schemas/transcript-v1.schema.json",
+  "format": "opencode-transcript",
+  "version": 1,
+  "title": "Cache implementation handoff",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Implement cache invalidation after successful item updates. Preserve the current public API."
+    },
+    {
+      "role": "assistant",
+      "content": "Constructed handoff summary:\n\nGoal: prevent stale reads after updates.\nDecision: invalidate only after a successful database write.\nImplementation status: pending.\nTests run: none.\nOpen question: identify the cache-key construction function.\nNext steps: inspect the update handler, implement invalidation, and add a regression test.\n\nExample pseudocode:\n```ts\nawait database.update(item)\ncache.delete(keyFor(item.id))\n```\n\nExample local workspace: C:\\work\\cache-project. Search for the string \"cache\"."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "$schema": "../schemas/transcript-v1.schema.json",
+  "format": "opencode-transcript",
+  "version": 1,
+  "title": "Debugging the cache",
+  "messages": [
+    { "role": "user", "content": "Why does the cache return stale data?" },
+    { "role": "assistant", "content": "Check whether a successful database update invalidates the corresponding cache key." },
+    { "role": "user", "content": "Let's inspect the update handler next." }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "name": "opencode-import",
+  "version": "0.6.0",
+  "description": "OpenCode plugin to edit session history and tool results, or import chats from Claude Code, Codex CLI, ChatGPT and Oh My Pi.",
+  "repository": { "type": "git", "url": "git+https://github.com/BlacKSnowDot0/opencode-relay.git" },
+  "homepage": "https://github.com/BlacKSnowDot0/opencode-relay#readme",
+  "bugs": { "url": "https://github.com/BlacKSnowDot0/opencode-relay/issues" },
+  "keywords": ["opencode", "opencode-plugin", "session-editor", "chat-import", "session-history", "context-management", "claude-code", "codex-cli", "oh-my-pi", "chatgpt"],
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    },
+    "./tui": {
+      "types": "./dist/tui.d.ts",
+      "import": "./dist/tui.js"
+    },
+    "./gui-experimental": "./gui/plugin.toml",
+    "./schema": "./schemas/transcript-v1.schema.json"
+  },
+  "bin": {
+    "opencode-import": "./dist/validate-cli.js"
+  },
+  "files": [
+    "dist",
+    "gui",
+    "tui.js",
+    "schemas",
+    "docs",
+    "examples",
+    "README.md",
+    "ROADMAP.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "compile": "bun run scripts/build.ts && bun run build:gui && tsc -p tsconfig.build.json",
+    "build:gui": "tsc -p gui",
+    "typecheck": "tsc --noEmit && bun run build:gui",
+    "test": "bun test ./test/",
+    "test:integration": "bun test integration --timeout 120000",
+    "test:tui": "bun integration/tui-smoke.ts",
+    "test:desktop": "bun integration/desktop-index.ts",
+    "validate": "bun src/validate-cli.ts",
+    "prepublishOnly": "bun run typecheck && bun run test && bun run compile && bun run test:integration"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "mdast-util-from-markdown": "2.1.0"
+  },
+  "peerDependencies": {
+    "@opencode/client": ">=2.0.0 <3.0.0",
+    "@opencode/plugin": ">=2.0.0 <3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/client": {
+      "optional": true
+    },
+    "@opencode/plugin": {
+      "optional": true
+    }
+  },
+  "overrides": {
+    "@opencode/plugin": {
+      "glob": "15.0.5",
+      "minimatch": "11.0.13",
+      "tar": "8.1.9"
+    }
+  },
+  "devDependencies": {
+    "@lydell/node-pty": "1.2.0-beta.15",
+    "@opencode/client": "2.6.0",
+    "@opencode/plugin": "2.6.0",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

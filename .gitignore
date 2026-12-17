@@ -1,0 +1,11 @@
+node_modules/
+dist/**/*.map
+*.tgz
+.test-artifacts/
+.opencode/
+.env
+.env.*
+!.env.example
+/probe-*.ts
+/update-session.mjs
+/--frames

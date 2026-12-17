@@ -1,0 +1,463 @@
+{
+  "info": {
+    "id": "ses_orbit",
+    "title": "Orbit pricing page",
+    "projectID": "orbit",
+    "location": {
+      "directory": "/work/orbit"
+    },
+    "time": {
+      "created": 1790000000000,
+      "updated": 1790000300000
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    }
+  },
+  "messages": [
+    {
+      "id": "msg_orbit001",
+      "type": "user",
+      "text": "Help me build a pricing page for Orbit.",
+      "time": {
+        "created": 1790000000000
+      }
+    },
+    {
+      "id": "msg_orbit002",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000010000,
+        "completed": 1790000010900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "Which plans should appear?"
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit003",
+      "type": "user",
+      "text": "Free and Pro. Highlight Pro.",
+      "time": {
+        "created": 1790000020000
+      }
+    },
+    {
+      "id": "msg_orbit004",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000030000,
+        "completed": 1790000030900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll put the Pro plan first."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit005",
+      "type": "user",
+      "text": "Use monthly billing.",
+      "time": {
+        "created": 1790000040000
+      }
+    },
+    {
+      "id": "msg_orbit006",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000050000,
+        "completed": 1790000050900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll label the prices per month."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit007",
+      "type": "user",
+      "text": "Check the price list before writing copy.",
+      "time": {
+        "created": 1790000060000
+      }
+    },
+    {
+      "id": "msg_orbit008",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000070000,
+        "completed": 1790000070900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "Which price should I use?"
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit009",
+      "type": "user",
+      "text": "Use the beta price.",
+      "time": {
+        "created": 1790000080000
+      }
+    },
+    {
+      "id": "msg_orbit010",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000090000,
+        "completed": 1790000090900
+      },
+      "finish": "tool-calls",
+      "content": [
+        {
+          "type": "tool",
+          "name": "read",
+          "id": "call_pricing",
+          "time": {
+            "created": 1790000090000,
+            "completed": 1790000090600
+          },
+          "state": {
+            "status": "completed",
+            "input": {
+              "filePath": "pricing.md"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Pro: $19 / month"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit011",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000100000,
+        "completed": 1790000100900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I found the Pro plan. What should the button say?"
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit012",
+      "type": "user",
+      "text": "Start a free trial.",
+      "time": {
+        "created": 1790000110000
+      }
+    },
+    {
+      "id": "msg_orbit013",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000120000,
+        "completed": 1790000120900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll use that on the Pro card."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit014",
+      "type": "user",
+      "text": "Include a link to compare features.",
+      "time": {
+        "created": 1790000130000
+      }
+    },
+    {
+      "id": "msg_orbit015",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000140000,
+        "completed": 1790000140900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll link to the comparison table below."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit016",
+      "type": "user",
+      "text": "Add a section for common questions.",
+      "time": {
+        "created": 1790000150000
+      }
+    },
+    {
+      "id": "msg_orbit017",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000160000,
+        "completed": 1790000160900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "Which questions should it cover?"
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit018",
+      "type": "user",
+      "text": "Cancellations and payment methods.",
+      "time": {
+        "created": 1790000170000
+      }
+    },
+    {
+      "id": "msg_orbit019",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000180000,
+        "completed": 1790000180900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll add both under the plan cards."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit020",
+      "type": "user",
+      "text": "Let people know they can cancel anytime.",
+      "time": {
+        "created": 1790000190000
+      }
+    },
+    {
+      "id": "msg_orbit021",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000200000,
+        "completed": 1790000200900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll put that beside the trial button."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit022",
+      "type": "user",
+      "text": "Use a dark background.",
+      "time": {
+        "created": 1790000210000
+      }
+    },
+    {
+      "id": "msg_orbit023",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000220000,
+        "completed": 1790000220900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll check contrast for both cards."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit024",
+      "type": "user",
+      "text": "Stack the cards on mobile.",
+      "time": {
+        "created": 1790000230000
+      }
+    },
+    {
+      "id": "msg_orbit025",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000240000,
+        "completed": 1790000240900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "Pro first, then Free on small screens."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit026",
+      "type": "user",
+      "text": "Keep the headings short.",
+      "time": {
+        "created": 1790000250000
+      }
+    },
+    {
+      "id": "msg_orbit027",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000260000,
+        "completed": 1790000260900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "I'll use one line per heading."
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit028",
+      "type": "user",
+      "text": "Add a language switcher.",
+      "time": {
+        "created": 1790000270000
+      }
+    },
+    {
+      "id": "msg_orbit029",
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "providerID": "example",
+        "id": "demo"
+      },
+      "time": {
+        "created": 1790000280000,
+        "completed": 1790000280900
+      },
+      "finish": "stop",
+      "content": [
+        {
+          "type": "text",
+          "text": "Which language should I add?"
+        }
+      ]
+    },
+    {
+      "id": "msg_orbit030",
+      "type": "user",
+      "text": "Add a Spanish version.",
+      "time": {
+        "created": 1790000290000
+      }
+    }
+  ]
+}

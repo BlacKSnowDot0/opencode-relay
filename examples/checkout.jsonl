@@ -1,0 +1,6 @@
+{"type":"custom-title","customTitle":"Checkout retries"}
+{"type":"user","message":{"role":"user","content":"Why does checkout sometimes charge twice?"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The client retries after a timeout. Each attempt creates a new payment."}]}}
+{"type":"user","message":{"role":"user","content":"Let's disable retries."}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The retry logic lives in checkout.ts."}]}}
+{"type":"user","message":{"role":"user","content":"Also, rename the settings tab."}}
