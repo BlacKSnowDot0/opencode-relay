@@ -8,11 +8,18 @@ import { OpenCode } from "@opencode/client"
 const path = (process.env.PATH ?? "").split(delimiter).filter(p => !/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(p)).join(delimiter)
 const executable = process.env.OPENCODE_IMPORT_CLI || Bun.which("opencode", { PATH: path }) || Bun.which("opencode")
 
-export async function startServer(root?: string, extraPlugins: string[] = []) {
+export interface Fixture {
+  /** Reply text for a chat request, streamed word by word. Defaults to an instant "Fixture response". */
+  reply?: (body: Record<string, unknown>) => string
+  model?: string
+  project?: string
+}
+
+export async function startServer(root?: string, extraPlugins: string[] = [], fixture: Fixture = {}) {
   const base = process.env.OPENCODE_TEST_TMP ?? join(tmpdir(), "opencode")
   await mkdir(base, { recursive: true })
   const directory = root ?? await mkdtemp(join(base, "import-test-"))
-  const project = join(directory, "project")
+  const project = join(directory, fixture.project ?? "project")
   await mkdir(project, { recursive: true })
   const config = join(directory, "config", "opencode")
   await mkdir(config, { recursive: true })
@@ -23,6 +30,16 @@ export async function startServer(root?: string, extraPlugins: string[] = []) {
       const body = await request.json() as Record<string, unknown>
       requests.push(body)
       if (!body.stream) return Response.json({ id: "chatcmpl_fixture", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "Fixture response" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } })
+      if (fixture.reply) {
+        const words = fixture.reply(body).split(/(?<=\s)/)
+        const event = (choice: object, rest = {}) => `data: ${JSON.stringify({ id: "chatcmpl_fixture", object: "chat.completion.chunk", model: "echo", choices: [{ index: 0, finish_reason: null, ...choice }], ...rest })}\n\n`
+        return new Response(async function* () {
+          await Bun.sleep(450)
+          for (const content of words) { yield event({ delta: { role: "assistant", content } }); await Bun.sleep(38) }
+          yield event({ delta: {}, finish_reason: "stop" }, { usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } })
+          yield "data: [DONE]\n\n"
+        } as never, { headers: { "content-type": "text/event-stream" } })
+      }
       const chunks = [
         { id: "chatcmpl_fixture", object: "chat.completion.chunk", model: "echo", choices: [{ index: 0, delta: { role: "assistant", content: "Fixture response" }, finish_reason: null }] },
         { id: "chatcmpl_fixture", object: "chat.completion.chunk", model: "echo", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } },
@@ -34,7 +51,7 @@ export async function startServer(root?: string, extraPlugins: string[] = []) {
     model: "fixture/echo", snapshots: false, compaction: { auto: false },
     agents: { build: { mode: "primary", system: "You are a test fixture. Reply briefly.", description: "Integration fixture" } },
     plugins: ["*", "-opencode.provider.*", ...extraPlugins],
-    providers: { fixture: { name: "Integration fixture", env: ["FIXTURE_API_KEY"], package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.port}/v1` }, models: { echo: { name: "Echo", limit: { context: 128000, output: 4096 } } } } },
+    providers: { fixture: { name: fixture.model ? "local" : "Integration fixture", env: ["FIXTURE_API_KEY"], package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.port}/v1` }, models: { echo: { name: fixture.model ?? "Echo", limit: { context: 128000, output: 4096 } } } } },
   }))
   const socket = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() })
   const port = socket.port!

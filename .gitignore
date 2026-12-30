@@ -9,3 +9,5 @@ dist/**/*.map
 /probe-*.ts
 /update-session.mjs
 /--frames
+/scripts/demo/recording.json
+/scripts/demo/package-lock.json

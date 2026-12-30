@@ -1,12 +1,9 @@
-// src/formats/detect.ts
-import { extname } from "node:path";
-
 // src/errors.ts
-class ImportError2 extends Error {
+class ImportError extends Error {
   issues;
   exitCode;
   constructor(issues, exitCode = 1) {
-    super(issues.map((i) => `${i.path}: ${i.message}`).join(`
+    super(issues.map((i) => i.path === "$" ? i.message : `${i.path}: ${i.message}`).join(`
 `));
     this.issues = issues;
     this.exitCode = exitCode;
@@ -14,7 +11,7 @@ class ImportError2 extends Error {
   }
 }
 function fail(code, message, path = "$", exitCode = 1) {
-  throw new ImportError2([{ code, path, message }], exitCode);
+  throw new ImportError([{ code, path, message }], exitCode);
 }
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
@@ -107,11 +104,11 @@ var compiled;
 function getValidator() {
   return compiled ??= validator().compile(transcript_v1_schema_default);
 }
-function parseTranscript2(value) {
+function parseTranscript(value) {
   checkStructure(value);
   const validate = getValidator();
   if (!validate(value))
-    throw new ImportError2(issues(validate.errors));
+    throw new ImportError(issues(validate.errors));
   if (value.messages.length > MAX_MESSAGES)
     fail("message_limit", `At most ${MAX_MESSAGES} messages are supported`, "$.messages");
   value.messages.forEach((message, index) => {
@@ -123,7 +120,7 @@ function parseTranscript2(value) {
 // schemas/native-v2.schema.json
 var native_v2_schema_default = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  $comment: "Generated from the OpenCode 2.4.1 server /openapi.json by integration/probe.ts",
+  $comment: "Generated from the OpenCode 2.7.0 server /openapi.json by integration/probe.ts",
   $ref: "#/components/schemas/SessionTransfer.Data",
   components: {
     schemas: {
@@ -846,7 +843,8 @@ var native_v2_schema_default = {
         required: [
           "name"
         ],
-        additionalProperties: false
+        additionalProperties: false,
+        description: "An agent @-mentioned in the prompt, such as @explore, to suggest the model use it. Only the @name in text reaches the model; this records which agent it names and doesn't change the session's own agent."
       },
       "Prompt.SkillAttachment": {
         type: "object",
@@ -1152,6 +1150,9 @@ var native_v2_schema_default = {
           model: {
             $ref: "#/components/schemas/Model.Ref"
           },
+          credentialID: {
+            $ref: "#/components/schemas/Credential.ID"
+          },
           content: {
             type: "array",
             items: {
@@ -1225,6 +1226,9 @@ var native_v2_schema_default = {
           "content"
         ],
         additionalProperties: false
+      },
+      "Credential.ID": {
+        type: "string"
       },
       "Session.Message.Assistant.Text": {
         type: "object",
@@ -1386,7 +1390,8 @@ var native_v2_schema_default = {
           },
           metadata: {
             type: "object"
-          }
+          },
+          data: {}
         },
         required: [
           "status",
@@ -1700,6 +1705,9 @@ var native_v2_schema_default = {
           model: {
             $ref: "#/components/schemas/Model.Ref"
           },
+          credentialID: {
+            $ref: "#/components/schemas/Credential.ID"
+          },
           native: {
             $ref: "#/components/schemas/Session.Message.Native"
           },
@@ -1894,11 +1902,11 @@ function times(value, path) {
     if (time !== undefined)
       timestamp(time, `${path}.${key}`);
 }
-function parseNative2(value) {
+function parseNative(value) {
   checkStructure(value);
   const { envelope: validateEnvelope, messages: validators } = getValidators();
   if (!validateEnvelope(value))
-    throw new ImportError2(issues(validateEnvelope.errors));
+    throw new ImportError(issues(validateEnvelope.errors));
   const data = value;
   times(data.info.time, "$.info.time");
   const ids = new Set;
@@ -1911,7 +1919,7 @@ function parseNative2(value) {
     if (!validate)
       fail("message_type", "Unsupported native message type or compaction status", `${root}.type`);
     if (!validate(raw))
-      throw new ImportError2(issues(validate.errors, root));
+      throw new ImportError(issues(validate.errors, root));
     const message = raw;
     times(message.time, `${root}.time`);
     if (message.type === "assistant") {
@@ -1933,7 +1941,7 @@ function parseNative2(value) {
 
 // src/formats/markdown.ts
 import { fromMarkdown } from "mdast-util-from-markdown";
-function parseMarkdown2(text) {
+function parseMarkdown(text) {
   const tree = fromMarkdown(text);
   const turns = [];
   let title;
@@ -1941,7 +1949,7 @@ function parseMarkdown2(text) {
     const start = node.position.start.offset;
     const end = node.position.end.offset;
     const raw = text.slice(start, end);
-    const role = node.type === "heading" && node.depth === 2 ? /^ {0,3}##[ \t]+(User|Assistant)[ \t]*$/i.exec(raw) : null;
+    const role = node.type === "heading" && node.depth === 2 ? /^ {0,3}##[ \t]+(User|Assistant)(?:[ \t]+#+)?[ \t]*$/i.exec(raw) : null;
     if (role) {
       const newline = /^(\r\n|\n|\r)/.exec(text.slice(end))?.[0].length ?? 0;
       turns.push({ role: role[1].toLowerCase(), start, body: end + newline });
@@ -1964,10 +1972,10 @@ function parseMarkdown2(text) {
 }
 
 // src/formats/external.ts
-class ConversationChoice2 extends Error {
+class ConversationChoice extends ImportError {
   titles;
   constructor(titles) {
-    super(`This export contains ${titles.length} conversations. Choose one in Relay or provide a single conversation object.`);
+    super([{ code: "conversation_choice", path: "$", message: `This export contains ${titles.length} conversations. Choose one in Relay or provide a single conversation object.` }]);
     this.titles = titles;
   }
 }
@@ -1977,7 +1985,7 @@ function add(messages, role, content) {
   const text = typeof content === "string" ? content : Array.isArray(content) ? content.flatMap((part) => {
     if (typeof part === "string")
       return [part];
-    if (isRecord(part) && ["text", "input_text", "output_text"].includes(String(part.type)) && typeof part.text === "string")
+    if (isRecord(part) && ["text", "input_text", "output_text", "audio_transcription"].includes(String(part.type ?? part.content_type)) && typeof part.text === "string")
       return [part.text];
     return [];
   }).join(`
@@ -1989,7 +1997,7 @@ function converted(format, messages, title) {
   if (!messages.length)
     fail("no_dialogue", "No visible user or assistant text was found in this conversation");
   const name = typeof title === "string" && title.trim() ? title.trim() : undefined;
-  return { format, data: parseTranscript2({ format: "opencode-transcript", version: 1, ...name && { title: name }, messages }) };
+  return { format, data: parseTranscript({ format: "opencode-transcript", version: 1, ...name && { title: name }, messages }) };
 }
 function branch(nodes, leaf, key) {
   const seen = new Set, rows = [];
@@ -2005,6 +2013,48 @@ function branch(nodes, leaf, key) {
   }
   return rows.reverse();
 }
+var injected = /^\s*(?:# AGENTS\.md instructions\b[^]*<\/INSTRUCTIONS>|<(environment_context|user_instructions|skill|user_shell_command|turn_aborted|subagent_notification|hook_prompt)\b[^]*<\/\1>)\s*$/i;
+function codex(list) {
+  const messages = [];
+  for (const row of list) {
+    const m = row.payload;
+    if (!isRecord(m))
+      continue;
+    if (row.type === "response_item" && m.type === "message") {
+      add(messages, m.role, m.role === "user" && Array.isArray(m.content) ? m.content.filter((part) => !isRecord(part) || typeof part.text !== "string" || !injected.test(part.text)) : m.content);
+    } else if (row.type === "event_msg" && m.type === "thread_rolled_back" && Number(m.num_turns) > 0) {
+      const turns = messages.flatMap((message, i) => message.role === "user" ? [i] : []);
+      messages.length = turns.at(-Number(m.num_turns)) ?? turns[0] ?? messages.length;
+    }
+  }
+  return messages;
+}
+function claudeCode(list) {
+  const main = list.filter((row) => !row.isSidechain);
+  const at = new Map;
+  main.forEach((row, i2) => {
+    if (typeof row.uuid === "string" && !at.has(row.uuid))
+      at.set(row.uuid, i2);
+  });
+  const turn = (row) => (row.type === "user" || row.type === "assistant") && isRecord(row.message);
+  const before = (i2) => main.findLastIndex((row, j) => j < i2 && at.get(row.uuid) === j);
+  const kept = new Set, blocks = new Set;
+  let i = main.findLastIndex((row) => turn(row) && at.has(row.uuid));
+  if (i < 0)
+    return main;
+  while (i >= 0) {
+    const row = main[i];
+    if (kept.has(row))
+      fail("branch", "Invalid or cyclic conversation branch");
+    kept.add(row);
+    if (row.type === "assistant" && turn(row) && row.message.id)
+      blocks.add(row.message.id);
+    if (row.parentUuid == null && row.subtype !== "compact_boundary")
+      break;
+    i = at.get(row.parentUuid) ?? at.get(row.logicalParentUuid) ?? before(i);
+  }
+  return main.filter((row) => kept.has(row) || row.type === "assistant" && turn(row) && blocks.has(row.message.id));
+}
 function external(value, choice) {
   const list = Array.isArray(value) ? value : [value];
   if (!list.length || !list.every(isRecord))
@@ -2013,7 +2063,7 @@ function external(value, choice) {
   const messages = [];
   if (list.every((row) => isRecord(row.mapping) && ("current_node" in row))) {
     if (list.length > 1 && choice === undefined) {
-      throw new ConversationChoice2(list.map((row, i) => typeof row.title === "string" && row.title.trim() ? row.title : `Conversation ${i + 1}`));
+      throw new ConversationChoice(list.map((row, i) => typeof row.title === "string" && row.title.trim() ? row.title : `Conversation ${i + 1}`));
     }
     const chat = list[choice ?? 0];
     if (!chat || !isRecord(chat.mapping))
@@ -2044,41 +2094,47 @@ function external(value, choice) {
       if (row.type === "message" && isRecord(row.message))
         add(messages, row.message.role, row.message.content);
     }
-    return converted("omp", messages, list.findLast((row) => row.type === "title" || row.type === "session_info")?.title ?? header.title);
+    const title = (row) => row.type === "session_info" ? row.name : row.type === "title" || row.type === "title_change" ? row.title : undefined;
+    const named = list.findLast((row) => {
+      const name = title(row);
+      return typeof name === "string" && name.trim();
+    });
+    return converted("omp", messages, named ? title(named) : header.title);
   }
   if (list.some((row) => row.type === "session_meta" || row.type === "response_item")) {
-    for (const row of list) {
-      const m = row.payload;
-      if (row.type === "response_item" && isRecord(m) && m.type === "message")
-        add(messages, m.role, m.content);
-    }
-    return converted("codex", messages);
+    return converted("codex", codex(list));
   }
   if (list.some((row) => (row.type === "user" || row.type === "assistant") && isRecord(row.message))) {
-    for (const row of list) {
-      if (row.isSidechain || row.isMeta || !isRecord(row.message) || row.type !== row.message.role)
+    for (const row of claudeCode(list)) {
+      if (row.isMeta || !isRecord(row.message) || row.type !== row.message.role)
         continue;
-      add(messages, row.type, row.message.content);
+      if (row.isCompactSummary && messages.length)
+        continue;
+      const { content } = row.message;
+      if (typeof content === "string" && /^\s*<(?:local-command-(?:stdout|stderr|caveat)|bash-(?:stdout|stderr))>/.test(content))
+        continue;
+      add(messages, row.type, content);
     }
     return converted("claude-code", messages, list.findLast((row) => row.type === "custom-title")?.customTitle);
   }
 }
 
 // src/formats/detect.ts
-function parseDocument2(input, filename = "", choice) {
+import { extname } from "node:path";
+function parseDocument(input, filename = "", choice) {
   const text = input.replace(/^\uFEFF/, "");
   if (!text.trim())
     fail("empty_input", "The transcript is empty");
   const extension = extname(filename).toLowerCase();
   if (extension === ".md" || extension === ".markdown" || extension !== ".json" && /^\s*#/.test(text)) {
-    return { format: "markdown", data: parseTranscript2(parseMarkdown2(text)) };
+    return { format: "markdown", data: parseTranscript(parseMarkdown(text)) };
   }
   let value;
   try {
     value = JSON.parse(text);
   } catch (error) {
-    const lines = text.trim().split(/\r?\n/);
-    if (extension !== ".jsonl" && !/^\s*\{.*\}\s*\r?\n\s*\{/.test(text)) {
+    const lines = text.split(/\r?\n/);
+    if (extension !== ".jsonl" && !/^\s*\{[^\r\n]*\}\s*\n\s*\{/.test(text)) {
       fail("invalid_json", `Invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
     }
     value = lines.flatMap((line, i) => {
@@ -2092,15 +2148,15 @@ function parseDocument2(input, filename = "", choice) {
     });
   }
   if (isRecord(value) && "format" in value)
-    return { format: "transcript", data: parseTranscript2(value) };
+    return { format: "transcript", data: parseTranscript(value) };
   if (isRecord(value) && "info" in value && "messages" in value)
-    return { format: "native", data: parseNative2(value) };
+    return { format: "native", data: parseNative(value) };
   if (isRecord(value) && Object.keys(value).length === 1 && isRecord(value.data) && "info" in value.data && "messages" in value.data) {
-    return { format: "native", data: parseNative2(value.data) };
+    return { format: "native", data: parseNative(value.data) };
   }
   return external(value, choice) ?? fail("unknown_format", "Expected OpenCode JSON, structured Markdown, Claude Code, Codex or Oh My Pi JSONL, or a ChatGPT export");
 }
 
-export { ImportError2, fail, errorMessage, isRecord, errorTag, MAX_MESSAGES, checkStructure, parseTranscript2, parseNative2, parseMarkdown2, ConversationChoice2, parseDocument2 };
+export { ImportError, fail, errorMessage, isRecord, errorTag, MAX_MESSAGES, checkStructure, parseTranscript, parseNative, parseMarkdown, ConversationChoice, parseDocument };
 
-//# debugId=2CD3956C3F58D31B64756E2164756E21
+//# debugId=66A3396A698992F764756E2164756E21

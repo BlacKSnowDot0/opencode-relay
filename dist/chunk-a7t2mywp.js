@@ -1,10 +1,19 @@
 import {
+  checkEdits,
+  disableSummaries,
+  inserted,
+  insertionIndexes,
+  marked,
+  nativeRows
+} from "./chunk-bbsgsyjp.js";
+import {
+  checkStructure,
+  errorMessage,
+  errorTag,
   fail,
   isRecord,
-  errorTag,
-  checkStructure,
-  parseNative2
-} from "./chunk-55f1z0qn.js";
+  parseNative
+} from "./chunk-5eqe3x1r.js";
 
 // src/arguments.ts
 function tokenize(input) {
@@ -17,7 +26,7 @@ function tokenize(input) {
       else
         value += char;
       started = true;
-    } else if (char === '"' || char === "'") {
+    } else if (char === '"' || char === "'" && !started) {
       quote = char;
       started = true;
     } else if (/\s/.test(char)) {
@@ -70,21 +79,159 @@ function parseArguments(input = "") {
   fail("arguments", 'Usage: /import ["path" | session <id> | paste | history | recover] [--title "Title"]', "$", 2);
 }
 
-// src/async.ts
-function withAbort(work, signal) {
-  if (signal.aborted) {
-    work.catch(() => {});
-    return Promise.reject(signal.reason);
+// src/backup.ts
+import { randomBytes } from "node:crypto";
+import { chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+var ID = /^\d{8}T\d{6}-[0-9a-f]{12}$/;
+var KEEP = 5;
+var DAY_MS = 86400000;
+var KEEP_MS = 30 * DAY_MS;
+var createdAt = (id) => Date.parse(id.slice(0, 15).replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)$/, "$1-$2-$3T$4:$5:$6Z"));
+function backupDirectory(env = process.env, home = homedir()) {
+  return join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode-relay", "backups");
+}
+
+class Backups {
+  directory;
+  constructor(directory = backupDirectory()) {
+    this.directory = directory;
   }
-  return new Promise((resolve, reject) => {
-    const aborted = () => reject(signal.reason);
-    signal.addEventListener("abort", aborted, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", aborted));
-  });
+  path(id) {
+    if (typeof id !== "string" || !ID.test(id))
+      fail("backup", "Invalid backup ID");
+    return join(this.directory, `${id}.json`);
+  }
+  async write(input) {
+    if (!isRecord(input) || !Array.isArray(input.sessions) || !input.sessions.length || typeof input.serverID !== "string")
+      fail("backup", "Expected the sessions to back up and their server");
+    const root = input.sessions.map((session) => parseNative(session))[0];
+    const created = Date.now();
+    const id = `${new Date(created).toISOString().slice(0, 19).replace(/[-:]/g, "")}-${randomBytes(6).toString("hex")}`;
+    const path = this.path(id);
+    const text = JSON.stringify({
+      version: 1,
+      id,
+      created,
+      sessionID: root.info.id,
+      title: root.info.title ?? "Untitled",
+      serverID: input.serverID,
+      serverLabel: input.serverLabel,
+      extras: input.extras,
+      sessions: input.sessions
+    });
+    const temporary = `${path}.tmp`;
+    try {
+      await mkdir(this.directory, { recursive: true, mode: 448 });
+      await chmod(this.directory, 448);
+      const file = await open(temporary, "wx", 384);
+      try {
+        await file.writeFile(text);
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(temporary, path);
+      await this.syncDirectory();
+      if (await readFile(path, "utf8") !== text)
+        fail("backup", "The backup does not match what was written");
+    } catch (error) {
+      await Promise.allSettled([rm(temporary, { force: true }), rm(path, { force: true })]);
+      fail("backup", `The original could not be backed up, so nothing was changed: ${errorMessage(error)}`);
+    }
+    return { id, path };
+  }
+  async read(id) {
+    const path = this.path(id);
+    let value;
+    try {
+      value = JSON.parse(await readFile(path, "utf8"));
+    } catch (error) {
+      fail("backup", `Cannot read the backup at ${path}: ${errorMessage(error)}`);
+    }
+    if (!isRecord(value) || value.id !== id || !Array.isArray(value.sessions) || !value.sessions.length)
+      fail("backup", `Unexpected backup contents at ${path}`);
+    return {
+      id,
+      path,
+      created: Number(value.created),
+      sessionID: String(value.sessionID),
+      title: String(value.title),
+      serverID: String(value.serverID),
+      ...typeof value.serverLabel === "string" ? { serverLabel: value.serverLabel } : {},
+      done: (await this.names()).includes(`${id}.done`),
+      sessions: value.sessions.map((session) => parseNative(session)),
+      extras: value.extras ?? {}
+    };
+  }
+  async syncDirectory() {
+    try {
+      const directory = await open(this.directory, "r");
+      try {
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+    } catch {}
+  }
+  async names() {
+    try {
+      return await readdir(this.directory);
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR"].includes(error.code ?? ""))
+        return [];
+      throw error;
+    }
+  }
+  async list() {
+    return this.load(() => true);
+  }
+  async unfinished() {
+    return this.load((done) => !done);
+  }
+  async load(wanted) {
+    const names = new Set(await this.names());
+    const ids = [...names].filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)).filter((id) => ID.test(id) && wanted(names.has(`${id}.done`)));
+    const entries = await Promise.all(ids.sort().reverse().map(async (id) => {
+      try {
+        const { sessions: _, extras: __, ...info } = await this.read(id);
+        return [info];
+      } catch {
+        return [];
+      }
+    }));
+    return entries.flat();
+  }
+  async done(id) {
+    this.path(id);
+    await writeFile(join(this.directory, `${id}.done`), "", { mode: 384 });
+    try {
+      await this.prune();
+    } catch {}
+  }
+  async discard(id) {
+    await rm(this.path(id), { force: true });
+  }
+  async prune(now = Date.now()) {
+    const names = await this.names();
+    for (const name of names) {
+      const id = name.slice(0, -9);
+      if (name.endsWith(".json.tmp") && ID.test(id) && now - createdAt(id) > DAY_MS)
+        await rm(join(this.directory, name), { force: true });
+    }
+    const done = names.filter((name) => name.endsWith(".done")).map((name) => name.slice(0, -5)).filter((id) => ID.test(id)).sort().reverse();
+    for (const [index, id] of done.entries()) {
+      if (index < KEEP && now - createdAt(id) < KEEP_MS)
+        continue;
+      await rm(this.path(id), { force: true });
+      await rm(join(this.directory, `${id}.done`), { force: true });
+    }
+  }
 }
 
 // src/transfer.ts
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes as randomBytes2, randomUUID } from "node:crypto";
 var META = "opencode-import";
 var ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var lastIDTimestamp = 0;
@@ -100,7 +247,7 @@ function ascendingID(prefix) {
   let time = "";
   for (let index = 0;index < 6; index++)
     time += Number(value >> BigInt(40 - 8 * index) & 0xffn).toString(16).padStart(2, "0");
-  return `${prefix}_${time}${Array.from(randomBytes(14), (byte) => ID_CHARS[byte % 62]).join("")}`;
+  return `${prefix}_${time}${Array.from(randomBytes2(14), (byte) => ID_CHARS[byte % 62]).join("")}`;
 }
 var id = ascendingID;
 var zeroUsage = () => ({ input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } });
@@ -155,6 +302,15 @@ function rebaseTimes(messages, now) {
     });
   return shift;
 }
+function hostedText(part, label = "Imported hosted tool") {
+  const { state } = part;
+  const result = state.status === "running" || state.status === "streaming" ? "Interrupted before a result was recorded." : [state.status === "error" ? state.error.message : "", ...(state.content ?? []).map((content) => content.type === "text" ? content.text : `[File: ${content.name ?? content.mime}] ${content.uri}`)].filter(Boolean).join(`
+`);
+  return { type: "text", text: `[${label}: ${part.name} (${part.id})]
+Input: ${typeof state.input === "string" ? state.input : canonical(state.input)}
+Result:
+${result}` };
+}
 function normalizeMessage(source, now, notes, model) {
   let message = structuredClone(source);
   message.id = id("msg");
@@ -184,6 +340,7 @@ function normalizeMessage(source, now, notes, model) {
     archive("native", message.native);
     archive("providerState", legacyAssistant.providerState);
     archive("retry", message.retry);
+    archive("credentialID", message.credentialID);
     if (message.snapshot)
       notes.add("Filesystem snapshot references were archived as provenance; file undo is unavailable for imported turns.");
     if (message.native || legacyAssistant.providerState !== undefined)
@@ -192,6 +349,7 @@ function normalizeMessage(source, now, notes, model) {
     delete message.native;
     delete legacyAssistant.providerState;
     delete message.retry;
+    delete message.credentialID;
     const contentState = {};
     message.content = message.content.map((part, index) => {
       if (part.type === "tool") {
@@ -199,14 +357,7 @@ function normalizeMessage(source, now, notes, model) {
         if (part.executed === true) {
           contentState[`${index}.hosted`] = structuredClone(part);
           notes.add("Provider-hosted tool calls were converted to historical text so they can continue on the destination model.");
-          const state = part.state;
-          const input = state.input;
-          const result = state.status === "running" || state.status === "streaming" ? "Interrupted before a result was recorded." : [state.status === "error" ? state.error.message : "", ...(state.content ?? []).map((content) => content.type === "text" ? content.text : `[File: ${content.name ?? content.mime}] ${content.uri}`)].filter(Boolean).join(`
-`);
-          return { type: "text", text: `[Imported hosted tool: ${part.name} (${part.id})]
-Input: ${typeof input === "string" ? input : canonical(input)}
-Result:
-${result}` };
+          return hostedText(part);
         }
         if (part.native) {
           contentState[String(index)] = structuredClone(part.native);
@@ -299,10 +450,12 @@ ${recent}` : recent;
         notes.add("Provider-native or empty checkpoints were made non-bounding; continuation uses the preceding transcript and any earlier text summary.");
       } else {
         archive("native", message.native);
+        archive("credentialID", message.credentialID);
         archive("providerState", legacyCompaction.providerState);
         if (message.native || legacyCompaction.providerState !== undefined)
           notes.add("Compaction provider state was archived; its text summary remains active.");
         delete message.native;
+        delete message.credentialID;
         delete legacyCompaction.providerState;
         delete legacyCompaction.providerContext;
       }
@@ -332,7 +485,7 @@ function prepareImport(document, destination, options = {}) {
   let revertedMessages;
   let timeShift = 0;
   if (document.format === "native") {
-    const source = parseNative2(document.data);
+    const source = parseNative(document.data);
     if (source.messages.some((m) => m.type === "compaction" && m.status === "failed" && m.error.type === "import.edited")) {
       notes.add("A summary created after an edited turn was disabled so the corrected history stays in context.");
     }
@@ -410,7 +563,7 @@ function prepareImport(document, destination, options = {}) {
     },
     messages
   };
-  parseNative2(data);
+  parseNative(data);
   return {
     data,
     notes: [...notes],
@@ -418,8 +571,152 @@ function prepareImport(document, destination, options = {}) {
   };
 }
 
+// src/replace.ts
+import { randomBytes as randomBytes3 } from "node:crypto";
+var random = (size) => Array.from(randomBytes3(size), (byte) => ID_CHARS[byte % 62]).join("");
+var clock = (id2) => /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/.test(id2 ?? "") ? BigInt(`0x${id2.slice(4, 16)}`) : undefined;
+var stamped = (value) => `msg_${value.toString(16).padStart(12, "0")}${random(14)}`;
+function idBetween(before, after, share) {
+  const low = clock(before), high = clock(after);
+  if (low !== undefined && high !== undefined && high - low > share)
+    return stamped(low + (high - low) / (share + 1n));
+  if (low !== undefined && after === undefined)
+    return stamped(low + 1n);
+  if (high !== undefined && before === undefined && high > share)
+    return stamped(high - share);
+  let base = before ?? "msg_";
+  if (after === undefined || base >= after)
+    return base + random(8);
+  while (base.length < after.length) {
+    const next = base + random(8);
+    if (next < after)
+      return next;
+    if (after[base.length] > "-")
+      return `${base}-${random(8)}`;
+    base += after[base.length];
+  }
+  return (before ?? "msg_") + random(8);
+}
+function detach(message, notes) {
+  message.content = message.content.flatMap((part) => {
+    if (part.type === "reasoning") {
+      notes.add("Reasoning saved with an edited reply was removed, because it described the original text.");
+      return [];
+    }
+    if (part.type === "tool" && part.executed === true) {
+      notes.add("Provider-hosted tool calls in an edited reply were kept as text.");
+      return [hostedText(part, "Hosted tool")];
+    }
+    delete part.native;
+    return [part];
+  });
+}
+function exclude(data, targets, excluded) {
+  const dropped = new Set, rewritten = new Set;
+  for (const row of excluded) {
+    const { index, part, item } = targets[row];
+    if (!part) {
+      dropped.add(index);
+      continue;
+    }
+    const message = data.messages[index];
+    if (!message.content.includes(part))
+      continue;
+    if (part.type !== "tool" || targets.every((target, i) => target.part !== part || excluded.has(i))) {
+      message.content = message.content.filter((other) => other !== part);
+      rewritten.add(index);
+    } else if (part.state.status === "error" && item === part.state.error)
+      part.state.error.message = marked("Removed.");
+    else if (part.state.status === "completed" || part.state.status === "error") {
+      part.state.content = part.state.content?.filter((other) => other !== item);
+    }
+  }
+  return { dropped, rewritten };
+}
+function replaceHistory(original, changes = {}, additions = [], title) {
+  const data = structuredClone(original);
+  const notes = new Set;
+  if (title !== undefined && title !== original.info.title) {
+    if (typeof title !== "string" || !title.trim())
+      fail("edit", "Enter a session title");
+    data.info.title = title.trim();
+  }
+  const { rows, targets, setters, firstEdit } = nativeRows(data);
+  const pending = checkEdits(rows, changes, additions, true);
+  const excluded = new Set(Object.keys(changes).filter((key) => changes[key] === null).map(Number));
+  if (rows.length > 0 && excluded.size === rows.length && !additions.length)
+    fail("edit", "Keep at least one turn");
+  const rewritten = new Set, touched = new Set;
+  for (const [key, text] of Object.entries(changes)) {
+    const row = Number(key), { index, part } = targets[row];
+    if (text === rows[row].content)
+      continue;
+    touched.add(index);
+    if (text === null)
+      continue;
+    if (rows[row].role !== "tool" && !text.trim())
+      fail("edit", "Exclude the message instead of saving it empty");
+    setters[row](text);
+    if (part && (part.type === "text" || part.type === "tool" && part.executed === true))
+      rewritten.add(index);
+  }
+  const first = Math.min(firstEdit(), ...[...excluded].map((row) => targets[row].index));
+  const removal = exclude(data, targets, excluded);
+  for (const index of touched) {
+    const message = data.messages[index];
+    if (message.type !== "assistant")
+      continue;
+    delete message.native;
+    if (rewritten.has(index) || removal.rewritten.has(index))
+      detach(message, notes);
+    if (message.finish === "tool-calls" && !message.content.some((part) => part.type === "tool"))
+      message.finish = "stop";
+    if (!message.content.some((part) => part.type === "tool" || part.type === "text" && part.text.trim()))
+      removal.dropped.add(index);
+  }
+  if ([...removal.dropped].some((index) => {
+    const message = data.messages[index];
+    return message.type === "assistant" && message.snapshot?.files?.length;
+  })) {
+    notes.add("Files changed by a removed reply keep those changes, and /undo no longer covers them.");
+  }
+  const insertions = insertionIndexes(data, targets, pending);
+  if (disableSummaries(data, Math.min(first, ...[...insertions.keys()].map((index) => index - 1)))) {
+    notes.add("A summary created after an edited turn was disabled so the corrected history stays in context.");
+  }
+  const messages = [];
+  for (let index = 0;index <= data.messages.length; index++) {
+    const list = insertions.get(index) ?? [];
+    let next = index;
+    while (removal.dropped.has(next))
+      next++;
+    for (const [i, entry] of list.entries()) {
+      messages.push(inserted(data, index, entry, idBetween(messages.at(-1)?.id, data.messages[next]?.id, BigInt(list.length - i))));
+    }
+    if (index < data.messages.length && !removal.dropped.has(index))
+      messages.push(data.messages[index]);
+  }
+  if (!messages.length)
+    fail("edit", "Keep at least one turn");
+  data.messages = messages;
+  return { data: parseNative(data), notes: [...notes] };
+}
+
+// src/async.ts
+function withAbort(work, signal) {
+  if (signal.aborted) {
+    work.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(signal.reason);
+    signal.addEventListener("abort", aborted, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", aborted));
+  });
+}
+
 // src/opencode-adapter.ts
-var SUPPORTED_VERSION = /^v?(?:2\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|0\.0\.0-[0-9A-Za-z.-]+(?:\+[0-9A-Za-z.-]+)?)$/i;
+var SUPPORTED_VERSION = /^v?(?:2\.(?:[7-9]|[1-9]\d+)\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|0\.0\.0-[0-9A-Za-z.-]+(?:\+[0-9A-Za-z.-]+)?)$/i;
 var REGISTRY_TIMING = { intervalMs: 150, quietMs: 600, limitMs: 5000 };
 function pause(ms, signal) {
   const timer = new Promise((resolve) => setTimeout(resolve, ms));
@@ -444,25 +741,10 @@ class OpenCodeAdapter {
     this.client = client;
     this.timing = timing;
   }
-  resolveTransfer() {
-    const modern = this.client.experimental?.session;
-    if (typeof modern?.import === "function" && typeof modern.export === "function")
-      return modern;
-    const legacy = this.client.session;
-    if (typeof legacy?.import === "function" && typeof legacy.export === "function")
-      return legacy;
-    return;
-  }
-  transfer() {
-    return this.resolveTransfer() ?? fail("version", "This OpenCode client does not expose session transfer APIs");
-  }
   async checkVersion(signal) {
     const info = await this.client.server.info({ signal });
     if (!SUPPORTED_VERSION.test(info.version.trim())) {
-      fail("version", `This build supports OpenCode 2.x; the connected server reports ${info.version}.`);
-    }
-    if (!this.resolveTransfer()) {
-      fail("version", `Connected OpenCode server (${info.version}) does not expose session transfer APIs.`);
+      fail("version", /^v?2\./.test(info.version.trim()) ? `Relay needs OpenCode 2.7.0 or later; the connected server is ${info.version}. Run "opencode upgrade", then restart OpenCode.` : `Relay supports OpenCode 2.7.0 and later 2.x releases; the connected server reports ${info.version}.`);
     }
     this.serverLabel = (info.urls ?? []).flatMap((url) => {
       try {
@@ -512,7 +794,7 @@ class OpenCodeAdapter {
     return OpenCodeAdapter.select(registry, selection);
   }
   static select(registry, selection) {
-    const selectable = (agent) => agent.mode !== "subagent" && !agent.hidden;
+    const selectable = (agent2) => agent2.mode !== "subagent" && !agent2.hidden;
     const agent = selection.agent !== undefined ? registry.agents.find((a) => a.id === selection.agent && selectable(a)) : registry.agents.find(selectable);
     if (!agent)
       fail("agent", selection.agent !== undefined ? `Selected agent ${selection.agent} is unavailable as a primary agent` : "No primary agent is available at the destination");
@@ -542,14 +824,14 @@ class OpenCodeAdapter {
     return { location: { directory: registry.directory }, projectID: registry.projectID, agent: agent.id, model };
   }
   async export(sessionID, signal) {
-    const transfer = this.transfer();
+    const transfer = this.client.experimental.session;
     for (let attempt = 0;attempt < 3; attempt++) {
       signal?.throwIfAborted();
       if ((await this.client.session.active({ signal }))[sessionID])
-        fail("session_busy", "The source session is still running. Import it after it becomes idle.");
+        fail("session_busy", "The source session is still running. Try again when it is idle.");
       const before = await this.client.session.get({ sessionID }, { signal });
-      const first = parseNative2(await transfer.export({ sessionID }, { signal }));
-      const second = parseNative2(await transfer.export({ sessionID }, { signal }));
+      const first = parseNative(await transfer.export({ sessionID }, { signal }));
+      const second = parseNative(await transfer.export({ sessionID }, { signal }));
       const after = await this.client.session.get({ sessionID }, { signal });
       if ((await this.client.session.active({ signal }))[sessionID])
         fail("session_busy", "The source session started running during export. Try again when it is idle.");
@@ -577,7 +859,7 @@ class OpenCodeAdapter {
     const info = await this.find(pending, signal);
     if (!info)
       return;
-    const exported = await this.transfer().export({ sessionID: info.id }, { signal });
+    const exported = await this.client.experimental.session.export({ sessionID: info.id }, { signal });
     if (fingerprint(exported.messages.slice(0, pending.count)) !== pending.historyFingerprint) {
       fail("readback", `Session ${info.id} exists, but its imported history differs. Inspect it using /sessions.`);
     }
@@ -588,7 +870,7 @@ class OpenCodeAdapter {
     if (info)
       return info;
     try {
-      info = await this.transfer().import({ ...prepared.data, location: prepared.data.info.location }, { signal });
+      info = await this.client.experimental.session.import({ ...prepared.data, location: prepared.data.info.location }, { signal });
     } catch (error) {
       try {
         info = await this.reconcile(prepared.pending, AbortSignal.timeout(15000));
@@ -606,6 +888,6 @@ class OpenCodeAdapter {
   }
 }
 
-export { parseArguments, withAbort, fingerprint, prepareImport, OpenCodeAdapter };
+export { parseArguments, Backups, canonical, fingerprint, prepareImport, replaceHistory, withAbort, OpenCodeAdapter };
 
-//# debugId=8E012C61FE434AD664756E2164756E21
+//# debugId=8A7AE90E8853310F64756E2164756E21

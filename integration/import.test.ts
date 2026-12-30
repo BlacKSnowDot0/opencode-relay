@@ -12,7 +12,7 @@ test("V2.x import, continuation, native normalization, conflicts, rollback, and 
     const adapter = new OpenCodeAdapter(server.client)
     await adapter.checkVersion()
     const destination = await adapter.destination({ directory: server.project }, {})
-    // OpenCode 2.4.1 fills a location's registries asynchronously after boot.
+    // OpenCode fills a location's registries asynchronously after boot.
     // This server has just started: the configured model must win over the
     // built-in defaults that are published first.
     expect(destination.model).toEqual({ providerID: "fixture", id: "echo" })

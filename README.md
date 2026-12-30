@@ -6,7 +6,7 @@
 
 **Edit the context however you want.** Relay is an OpenCode plugin for editing session history and importing chats from Claude Code, Codex CLI, ChatGPT, and Oh My Pi.
 
-Insert a message, revise a saved system update, or correct a tool result. Continue in a new session with the later messages intact. The original stays untouched.
+Insert a message, revise a saved system update, or correct a tool result. Changes are saved to the same session, with the later messages intact. Importing a file always creates a new session.
 
 <p align="center">
   <a href="#install">Install</a> &nbsp;·&nbsp;
@@ -25,30 +25,30 @@ opencode plugin add github:BlacKSnowDot0/opencode-relay#main
 
 This installs the prebuilt plugin globally for **OpenCode Desktop and the TUI** and follows updates on `main`. No npm account or build step is required.
 
-In Desktop, approve Relay in **Settings → Extensions → Plugins**. Local file imports use [Node.js 22+](https://nodejs.org/) on your PATH. Tested with OpenCode 2.6.0.
+In Desktop, approve Relay in **Settings → Extensions → Plugins**. Local file imports use [Node.js 22+](https://nodejs.org/) on your PATH. Requires OpenCode 2.7.0 or a later 2.x release.
 
 Run **`/import-edit`** in an idle session to edit its history, or **`/import`** to bring in another conversation. If you already use a local copy of `opencode-import`, remove its config entry before installing. [Manual setup and permissions](docs/guide.md#install-from-this-checkout)
 
-## Fix a tool result from 20 messages ago
+## “You’re absolutely right!” (it’s still MySQL)
 
-You asked for the beta price. The launch price is $29. Correct the instruction and the saved `read` result while keeping the next 20 messages.
+Early in the session, the model decided your project uses MySQL. You correct it. It agrees, then writes MySQL again, because that first message is still in its history. Fix the message, delete the argument and ask again.
 
 <p align="center">
-  <a href="media/relay-demo.mp4"><img src="media/preview.gif" alt="Edit a saved read result from $19 to $29 at row 10 and keep all 30 messages" width="720"></a>
+  <a href="media/relay-demo.mp4"><img src="media/preview.gif" alt="A model keeps writing MySQL after being told the project uses Postgres. Relay edits the original message, removes the argument and saves the same session. Asked again, the model writes Postgres." width="880"></a>
 </p>
 
-<p align="center"><sub><a href="media/relay-demo.mp4">Watch the 31-second terminal recording</a> · <a href="media/review.png">Inspect the Desktop comparison</a> · <a href="examples/pricing.json">Get the example</a></sub></p>
-
-The recording uses a sample session and a local test provider that echoes the saved result and last request from the next prompt.
+<p align="center"><sub><a href="media/relay-demo.mp4">Watch in full quality</a> · <a href="examples/stuck-on-mysql.json">Get the example</a> · Recorded in the real OpenCode TUI. A local script stands in for the model and picks its reply from the history it receives. <a href="scripts/demo">See how</a>.</sub></p>
 
 ## Try it in a minute
 
-Download [pricing.json](examples/pricing.json) using GitHub’s **Download raw file** button. Open it with `/import` in Desktop and select **Import copy**.
+Download [stuck-on-mysql.json](examples/stuck-on-mysql.json) using GitHub’s **Download raw file** button. Open it with `/import` in Desktop and select **Import copy**.
 
-1. In the idle session, run `/import-edit`. Search for `#9` and press Enter.
-2. Change “Use the beta price.” to “Use the launch price.”
-3. Click **Next** and **Compare**. In the right pane, change the saved `read` result from `$19` to `$29`.
-4. Click **Save edited copy**. The last request, “Add a Spanish version,” is still there. The [integration test](integration/mid-chat.test.ts) verifies the edited result reaches the next prompt and all 20 later messages survive.
+1. In the new session, run `/import-edit` and select row 2.
+2. Change “This project uses MySQL.” to “This project uses Postgres.”
+3. Select row 4 and click **Keep through here** to drop the argument below it.
+4. Click **Save changes**. The same session reopens. Ask for the query again.
+
+Relay can also correct saved tool results, such as an outdated file the model read. An [integration test](integration/mid-chat.test.ts) checks that the correction reaches the next prompt and all 20 later messages survive.
 
 Want to try a Claude Code import? Open [checkout.jsonl](examples/checkout.jsonl), exclude the settings tangent in turn 5 and revise the retry advice in turn 3. The [integration test](integration/checkout.test.ts) checks which messages reach the next prompt.
 
@@ -67,7 +67,9 @@ To import a Claude Code or Codex CLI session into OpenCode, run `/import`, choos
 | **Portable JSON** | [Transcript v1](examples/conversation.transcript.json) | Roles, content, optional title and timestamps |
 
 > [!IMPORTANT]
-> Native edits keep supported tools and files. Relay labels changed tool outputs in the copy. It never reruns the tool or changes the underlying file. Excluding any row creates a text-only copy, with retained tool outputs labeled as assistant text. External adapters import **dialogue text only**.
+> `/import-edit` changes the session itself. OpenCode has no way to change a stored message, so Relay backs up the session and its subagent sessions, deletes them, and imports them again under the same IDs. If that fails, it puts the originals back. [How it works and when it refuses](docs/guide.md#edit-a-session-in-place)
+>
+> Relay labels changed tool outputs. It never reruns the tool or changes the underlying file. When you import a native session as a copy, excluding any row makes that copy text-only. External adapters import **dialogue text only**.
 
 ## OpenCode session editing and import commands
 
@@ -76,9 +78,9 @@ To import a Claude Code or Codex CLI session into OpenCode, run `/import`, choos
 | Revise the current idle conversation | `/import-edit` |
 | Bring in a file | `/import "./handoff.md"` |
 | Paste a transcript | `/import paste` |
-| Copy a particular session | `/import session ses_example` |
+| Edit a copy and keep the original | `/import session ses_example` |
 | Reopen a copy or repeat an import | `/import history` |
-| Check an interrupted transfer | `/import recover` |
+| Check an interrupted import or edit | `/import recover` |
 | Cancel a pending import | `/import-cancel` |
 
 **Desktop** always opens review. Select a row and click **Add before** or **Add after**. Choose **User**, **Assistant**, or, for native sessions, **System update**. To edit an existing update, search for `system update` and revise its text. These are saved session records; live OpenCode settings and instructions stay unchanged.
@@ -92,7 +94,7 @@ Use **Keep from here** and **Keep through here** to select a range. To copy acro
 - **Trust the source.** Text you import can influence later model responses. A native copy can include records beyond the dialogue shown in the preview.
 - **Check the destination.** Desktop reads local files on your machine. Selecting a remote destination sends the imported data there. Import itself makes no model request and does not replay historical tools.
 - **Check file size.** The default limit is 10 MiB for the entire input and separately for the prepared transfer. Extract archives first. [Configure the limit](docs/guide.md#options).
-- **Know what’s saved.** History records titles, paths or session IDs, destinations and times. Repeating an import rereads the source. Your edits live in the saved copy.
+- **Know what’s saved.** History records titles, paths or session IDs, destinations and times. Repeating an import rereads the source. Editing a session also keeps a backup of the full conversation on your machine, readable only by you: the five newest for up to 30 days, and unfinished ones until you recover or dismiss them.
 
 <details>
 <summary><strong>Validate a transcript offline</strong></summary>

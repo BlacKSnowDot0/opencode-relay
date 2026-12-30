@@ -39,7 +39,6 @@ try {
     ],
     location: { directory: server.project },
   }
-  // OpenCode 2.4.1: `client.experimental.session.*` replaces the deprecated `client.session.import/export` aliases.
   const transfer = client.experimental.session
   const imported = await transfer.import(data as unknown as ExperimentalSessionImportInput)
   console.log("Imported", imported)

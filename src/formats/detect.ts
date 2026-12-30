@@ -15,8 +15,8 @@ export function parseDocument(input: string, filename = "", choice?: number): Do
   }
   let value: unknown
   try { value = JSON.parse(text) } catch (error) {
-    const lines = text.trim().split(/\r?\n/)
-    if (extension !== ".jsonl" && !/^\s*\{.*\}\s*\r?\n\s*\{/.test(text)) {
+    const lines = text.split(/\r?\n/)
+    if (extension !== ".jsonl" && !/^\s*\{[^\r\n]*\}\s*\n\s*\{/.test(text)) {
       fail("invalid_json", `Invalid JSON: ${error instanceof Error ? error.message : String(error)}`)
     }
     value = lines.flatMap((line, i) => {

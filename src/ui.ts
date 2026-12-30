@@ -1,5 +1,6 @@
 import { basename, extname } from "node:path"
 import { randomUUID } from "node:crypto"
+import type { SessionTransferData } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin/tui"
 import type { Document, ImportSource, PendingImport, RecentImport } from "./types"
 import { parseArguments, type CommandInput } from "./arguments"
@@ -8,16 +9,21 @@ import { clearPending, importDocument, type PendingStore } from "./command"
 import { checkSize, DEFAULT_MAX_BYTES, readSource } from "./sources"
 import { parseDocument } from "./formats/detect"
 import { ConversationChoice } from "./formats/external"
-import { editedCopy, review, type Addition } from "./review"
-import { errorMessage, errorTag, fail } from "./errors"
+import { editedCopy, review, type Addition, type Change } from "./review"
+import { replaceHistory } from "./replace"
+import { Backups, type BackupInfo } from "./backup"
+import { InPlaceEditor } from "./in-place"
+import { errorMessage, errorTag, fail, ImportError } from "./errors"
 import { OwnedDialogs } from "./dialogs"
-import { openImportedSession } from "./session-view"
+import { followReplacement, openImportedSession } from "./session-view"
 import { describeSource, prune, recentImports, timeAgo, toRecent, type RecentStore } from "./history"
 
 type Context = Plugin.Context
+// An issue about the whole document has the path "$", which means nothing in a dialog.
 
-export function setup(context: Context) {
+export function setup(context: Context, backups = new Backups()) {
   const adapter = new OpenCodeAdapter(context.client)
+  const editor = new InPlaceEditor(adapter, backups)
   const configured = context.options.maxBytes ?? DEFAULT_MAX_BYTES
   if (typeof configured !== "number" || !Number.isSafeInteger(configured) || configured < 1) fail("options", "maxBytes must be a positive integer")
   const maxBytes = configured
@@ -44,26 +50,78 @@ export function setup(context: Context) {
     signal.throwIfAborted()
     if (!current()) throw new DOMException("Plugin generation changed", "AbortError")
   }
-  async function openSession(sessionID: string, signal: AbortSignal): Promise<boolean> {
-    try { await openImportedSession(context, sessionID, signal, current); return true }
+  async function openSession(sessionID: string, signal: AbortSignal, title = "Imported", related: string[] = []): Promise<boolean> {
+    try { await openImportedSession(context, sessionID, signal, current, related); return true }
     catch (error) {
       check(signal)
-      context.ui.toast.show({ title: "Imported", message: `Open ${sessionID} using /sessions (${errorMessage(error)})`, sessionID, variant: "success" })
+      context.ui.toast.show({ title, message: `Open ${sessionID} using /sessions (${errorMessage(error)})`, sessionID, variant: "success" })
       return false
     }
   }
 
-  async function pickSession(signal: AbortSignal): Promise<string | undefined> {
+  async function saveInPlace(original: SessionTransferData, edited: { changes: Change; additions: Addition[]; title?: string }, signal: AbortSignal) {
+    const sessionID = original.info.id
+    const { data, notes } = replaceHistory(original, edited.changes, edited.additions, edited.title)
+    checkSize(JSON.stringify(data), maxBytes)
+    const view = followReplacement(context, sessionID)
+    let replaced: string[] = []
+    // A cancel no longer applies once the session is being replaced, so the view
+    // is brought back independently of it.
+    async function reopen() {
+      if (replaced.length) await view.settled()
+      if (!current()) return false
+      const opened = await openSession(sessionID, AbortSignal.timeout(15_000), "Saved", replaced)
+      if (opened) view.restoreTab()
+      return opened
+    }
+    try {
+      const result = await editor.save({ original, edited: data, signal, onReplace: sessionIDs => {
+        replaced = sessionIDs
+        if (current()) context.ui.toast.show({ message: `Saving ${data.messages.length} messages…`, variant: "info" })
+      } })
+      if (!await reopen()) return
+      context.ui.toast.show({ title: "Saved", message: result.session.title ?? "Session updated", variant: "success", sessionID })
+      const details = replaced.length ? [...notes, ...result.notes] : result.notes
+      if (details.length && !signal.aborted) await dialogs.run(() => context.ui.dialog.alert({ title: "Edit details", message: details.join("\n\n") }), signal)
+    } catch (error) {
+      const lost = error instanceof ImportError && error.issues[0]?.code === "restore"
+      if (replaced.length && !lost) await reopen().catch(() => false)
+      if (!lost || !current()) throw error
+      // The path of the backup must not disappear with a toast.
+      await dialogs.run(() => context.ui.dialog.alert({ title: "The session needs recovery", message: errorMessage(error) }), new AbortController().signal)
+    } finally { view.stop() }
+  }
+
+  async function recoverEdit(entry: BackupInfo, signal: AbortSignal) {
+    const confirmed = await dialogs.run(() => context.ui.dialog.confirm({
+      title: `Restore ${entry.title}`,
+      message: `An edit of this session on ${entry.serverLabel ?? "the original server"} did not finish. Sessions that are missing from the connected server${adapter.serverLabel ? ` (${adapter.serverLabel})` : ""} are restored from the backup. Existing ones are kept.`,
+      label: { confirm: "Restore" },
+    }), signal)
+    if (!confirmed) return
+    const view = followReplacement(context, entry.sessionID)
+    try {
+      const result = await editor.recover(entry.id, signal)
+      if (result.restored) await view.settled()
+      if (!current()) return
+      if (!await openSession(entry.sessionID, AbortSignal.timeout(15_000), "Recovered", result.sessionIDs)) return
+      context.ui.toast.show({ title: "Recovered", message: result.restored ? "The original session was restored" : "The session was still in place", variant: "success", sessionID: entry.sessionID })
+      if (result.notes.length) await dialogs.run(() => context.ui.dialog.alert({ title: "Recovery details", message: result.notes.join("\n\n") }), signal)
+    } finally { view.stop() }
+  }
+
+  async function pickSession(signal: AbortSignal, editing: boolean): Promise<string | undefined> {
     let cursor: string | undefined
     while (true) {
       const page = await context.client.session.list({ cursor, limit: 30 }, { signal })
       check(signal)
       const selected = await dialogs.run(() => context.ui.dialog.select({
-        title: "Import an existing session",
+        title: editing ? "Edit a session" : "Import an existing session",
         options: [
           { title: "Enter session ID…", value: "manual" },
           ...page.data.map(session => ({ title: session.title ?? session.id, value: session.id, description: session.location.directory })),
-          ...(page.cursor.next ? [{ title: "Next page…", value: "next" }] : []),
+          // The last page has a cursor too.
+          ...(page.data.length === 30 && page.cursor.next ? [{ title: "Next page…", value: "next" }] : []),
           ...(cursor ? [{ title: "First page…", value: "first" }] : []),
         ],
       }), signal)
@@ -79,20 +137,28 @@ export function setup(context: Context) {
   async function recover(signal: AbortSignal) {
     check(signal)
     const entries = store.list()
-    if (!entries.length) { context.ui.toast.show({ message: "No pending imports", variant: "info" }); return }
+    const edits = await backups.unfinished()
+    check(signal)
+    if (!entries.length && !edits.length) { context.ui.toast.show({ message: "No unfinished imports or edits", variant: "info" }); return }
     const operationID = await dialogs.run(() => context.ui.dialog.select({
-      title: "Recover an interrupted import",
-      options: entries.map(p => ({ value: p.operationID, title: p.title, description: `${p.serverLabel ?? "Original server"} · ${p.phase ?? "pending"} · ${p.destination} · ${p.sessionID}` })),
+      title: "Recover an interrupted import or edit",
+      options: [
+        ...edits.map(edit => ({ value: edit.id, title: edit.title, description: `Unfinished edit · ${timeAgo(edit.created)} · ${edit.serverLabel ?? "Original server"} · ${edit.sessionID}` })),
+        ...entries.map(p => ({ value: p.operationID, title: p.title, description: `${p.serverLabel ?? "Original server"} · ${p.phase ?? "pending"} · ${p.destination} · ${p.sessionID}` })),
+      ],
       actions: [{ bind: "ctrl+d", title: "Forget record", onTrigger: (id: string) => {
-        void store.remove(id).then(() => {
+        const edit = edits.find(entry => entry.id === id)
+        void (edit ? backups.done(id) : store.remove(id)).then(() => {
           if (!current()) return
           dialogs.close()
-          context.ui.toast.show({ message: "Recovery record removed; session data is retained", variant: "info" })
+          context.ui.toast.show({ message: edit ? `The backup is kept for now: ${edit.path}` : "Recovery record removed; session data is retained", variant: "info" })
         }, error => { if (current()) context.ui.toast.show({ message: errorMessage(error), variant: "error" }) })
       } }],
     }), signal)
     if (!operationID) return
     check(signal)
+    const unfinished = edits.find(edit => edit.id === operationID)
+    if (unfinished) { await recoverEdit(unfinished, signal); return }
     const entry = entries.find(p => p.operationID === operationID)!
     const session = await adapter.reconcile(entry, signal)
     check(signal)
@@ -177,9 +243,10 @@ export function setup(context: Context) {
     }
   }
 
-  async function edit(document: Document, initial: string | undefined, signal: AbortSignal) {
+  async function edit(document: Document, initial: string | undefined, signal: AbortSignal, inPlace: boolean) {
     const preview = review(document)
-    const changes: Record<string, string | null> = {}
+    const changes: Change = {}
+    const removed = inPlace ? "removed" : "excluded"
     type Entry = (typeof preview.messages)[number] & { source?: number; added?: Addition }
     const rows: Entry[] = preview.messages.map((row, source) => ({ ...row, source }))
     const label = (row: Entry) => row.tool ? `Tool output: ${row.tool}` : row.role === "system" ? "System update" : row.role
@@ -203,20 +270,22 @@ export function setup(context: Context) {
       const action = await dialogs.run(() => context.ui.dialog.select({
         title: `Relay · ${title || "Untitled"} · ${selected}/${rows.length} turns`,
         options: [
-          ...(!rows.length || selected ? [{
-            title: selected < rows.length && document.format === "native" ? "Save text-only copy" : changed ? "Save edited copy" : "Save a copy",
-            value: "save", description: preview.notice || "Your original stays unchanged",
-          }] : []),
-          { title: "Rename copy", value: "rename" },
+          ...(inPlace
+            ? (selected || !rows.length) && (changed || title !== preview.title) ? [{ title: "Save changes", value: "save", description: "Updates this session. The original is backed up first." }] : []
+            : !rows.length || selected ? [{
+              title: selected < rows.length && document.format === "native" ? "Import as text only" : changed ? "Import with changes" : "Import",
+              value: "save", description: preview.notice || "The source stays unchanged",
+            }] : []),
+          { title: inPlace ? "Rename session" : "Rename", value: "rename" },
           { title: "Add message at end", value: "append" },
           ...rows.map((turn, i) => ({
-            title: `${i + 1} · ${label(turn)}${turn.added ? " · new" : changes[turn.source!] === null ? " · excluded" : changes[turn.source!] !== undefined ? " · edited" : ""}`,
+            title: `${i + 1} · ${label(turn)}${turn.added ? " · new" : changes[turn.source!] === null ? ` · ${removed}` : changes[turn.source!] !== undefined ? " · edited" : ""}`,
             value: String(i), description: (turn.added?.content ?? changes[turn.source!] ?? turn.content).slice(0, 120).replace(/\s+/g, " "),
           })),
         ],
       }), signal)
       if (!action) return
-      if (action === "save") return { title, document: changed ? editedCopy(document, changes, additions) : document }
+      if (action === "save") return { title, changes, additions }
       if (action === "append") { await insert(rows.length); continue }
       if (action === "rename") {
         const name = await dialogs.run(() => context.ui.dialog.prompt({ title: "Session title", value: title ?? "" }), signal)
@@ -231,7 +300,7 @@ export function setup(context: Context) {
           { title: "Add before", value: "before" },
           { title: "Add after", value: "after" },
           ...(turn.added ? [{ title: "Remove new message", value: "remove" }] : [
-            { title: "Exclude from copy", value: "exclude" },
+            { title: inPlace ? "Remove from session" : "Exclude", value: "exclude" },
             { title: "Restore original", value: "reset" },
           ]),
         ],
@@ -253,24 +322,29 @@ export function setup(context: Context) {
         }), signal)
         if (turn.added) {
           if (text?.trim()) turn.added.content = text
+        } else if (inPlace && !turn.tool && text !== undefined && !text.trim()) {
+          context.ui.toast.show({ message: "Remove the message instead of saving it empty", variant: "info" })
         } else if (text === turn.content) delete changes[source]
         else if (text !== undefined) changes[source] = text
       }
     }
   }
 
-  async function collect(command: CommandInput, signal: AbortSignal): Promise<{ document: Document; fallbackTitle?: string; origin: ImportSource } | undefined> {
+  async function collect(command: CommandInput, signal: AbortSignal, editing: boolean): Promise<{ document: Document; fallbackTitle?: string; origin: ImportSource; repeated?: boolean } | undefined> {
     let request: CommandInput = command
     let kind = request.kind
     if (kind === "pick") {
+      const unfinished = store.list().length > 0 || (await backups.unfinished()).length > 0
+      check(signal)
       const choice = await dialogs.run(() => context.ui.dialog.select({
-        title: "Import conversation",
+        title: editing ? "Edit a session, or a transcript to import" : "Import conversation",
         options: [
+          ...(editing ? [{ title: "Existing session", value: "session", description: "Edit it in place on the connected server" }] : []),
           { title: "Local transcript/session file", value: "file", description: "JSON, JSONL or structured Markdown on this machine" },
           { title: "Paste a transcript", value: "paste", description: "Multiline JSON or Markdown" },
-          { title: "Existing session", value: "session", description: "Copy from the connected server" },
+          ...(editing ? [] : [{ title: "Existing session", value: "session", description: "Import it again as a separate session" }]),
           ...(history.list().length ? [{ title: "Recent imports", value: "history", description: "Reopen or repeat previous imports" }] : []),
-          ...(store.list().length ? [{ title: "Recover interrupted import", value: "recover" }] : []),
+          ...(unfinished ? [{ title: "Recover interrupted import or edit", value: "recover" }] : []),
         ],
       }), signal)
       if (!choice) return
@@ -278,19 +352,20 @@ export function setup(context: Context) {
     }
     check(signal)
     if (kind === "recover") { await recover(signal); return }
-    if (kind === "history") {
+    const repeated = kind === "history"
+    if (repeated) {
       const again = await pickHistory(signal)
       if (!again) return
       request = again
       kind = again.kind
     }
     if (kind === "session") {
-      const sessionID = request.kind === "session" ? request.value : await pickSession(signal)
+      const sessionID = request.kind === "session" ? request.value : await pickSession(signal, editing)
       if (!sessionID) return
       const sourceSessionID = sessionID.trim()
       const data = await adapter.export(sourceSessionID, signal)
       checkSize(JSON.stringify(data), maxBytes)
-      return { document: { format: "native", data }, origin: { kind: "session", sessionID: sourceSessionID } }
+      return { document: { format: "native", data }, origin: { kind: "session", sessionID: sourceSessionID }, repeated }
     }
     if (kind === "paste") {
       const text = await dialogs.run(() => context.ui.dialog.prompt({
@@ -320,6 +395,7 @@ export function setup(context: Context) {
     update(draft => { draft.busy = true })
     controller = new AbortController()
     const signal = controller.signal
+    let saving = false
     try {
       const command = parseArguments(raw)
       // Capture location and selection before opening dialogs or awaiting network I/O.
@@ -339,13 +415,24 @@ export function setup(context: Context) {
       check(signal)
       if (command.kind === "recover") { await recover(signal); return }
       const source = await collect(editing && command.kind === "pick" && route.type === "session"
-        ? { kind: "session", value: route.sessionID } : command, signal)
+        ? { kind: "session", value: route.sessionID } : command, signal, editing)
       if (!source) return
+      // Repeating an import from the history makes a new session, as it did the first time.
+      if (editing && source.origin.kind === "session" && !source.repeated && source.document.format === "native") {
+        saving = true
+        await editor.check(source.document.data, signal)
+        check(signal)
+        const edited = await edit(source.document, command.title, signal, true)
+        if (!edited) return
+        check(signal)
+        await saveInPlace(source.document.data, edited, signal)
+        return
+      }
       if (editing || !["transcript", "markdown", "native"].includes(source.document.format)) {
-        const copy = await edit(source.document, command.title, signal)
-        if (!copy) return
-        source.document = copy.document
-        command.title = copy.title
+        const edited = await edit(source.document, command.title, signal, false)
+        if (!edited) return
+        if (Object.keys(edited.changes).length || edited.additions.length) source.document = editedCopy(source.document, edited.changes, edited.additions)
+        command.title = edited.title
       }
       check(signal)
       const destination = await adapter.destination(location, selection, signal)
@@ -366,7 +453,9 @@ export function setup(context: Context) {
     } catch (error) {
       if (current()) {
         const aborted = signal.aborted
-        context.ui.toast.show({ title: aborted ? "Import cancelled" : "Import failed", message: aborted ? "Use /import recover if the request reached the server." : errorMessage(error), variant: aborted ? "info" : "error", duration: 8000 })
+        context.ui.toast.show(saving
+          ? { title: aborted ? "Edit cancelled" : "The edit was not saved", message: aborted ? "The session was not changed." : errorMessage(error), variant: aborted ? "info" : "error", duration: 12_000 }
+          : { title: aborted ? "Import cancelled" : "Import failed", message: aborted ? "Use /import recover if the request reached the server." : errorMessage(error), variant: aborted ? "info" : "error", duration: 8000 })
       }
     } finally {
       if (state.generation === generation) update(draft => { draft.busy = false })
@@ -378,10 +467,15 @@ export function setup(context: Context) {
     mode: "global",
     commands: [
       { id: "opencode-import.import", title: "Import conversation", group: "Import", palette: true, slash: { name: "import", arguments: true }, run: raw => run(raw) },
-      { id: "opencode-import.cancel", title: "Cancel import", group: "Import", palette: true, slash: { name: "import-cancel" }, enabled: () => state.busy, run: () => { controller?.abort() } },
-      { id: "opencode-import.edit", title: "Relay: Edit session as a copy", group: "Import", palette: true, slash: { name: "import-edit", arguments: true }, run: raw => run(raw, true) },
+      { id: "opencode-import.cancel", title: "Cancel import or edit", group: "Import", palette: true, slash: { name: "import-cancel" }, enabled: () => state.busy, run: () => { controller?.abort() } },
+      { id: "opencode-import.edit", title: "Relay: Edit session", group: "Import", palette: true, slash: { name: "import-edit", arguments: true }, run: raw => run(raw, true) },
     ],
   }))
+  void backups.unfinished().then(edits => {
+    // A recent one may still be running in another window.
+    const edit = edits.find(entry => Date.now() - entry.created > 60_000)
+    if (edit && current()) context.ui.toast.show({ title: "An edit did not finish", message: `Run /import recover to check ${edit.title}.`, variant: "warning", duration: 12_000 })
+  }, () => {})
   return () => {
     dialogs.close()
     disposed = true

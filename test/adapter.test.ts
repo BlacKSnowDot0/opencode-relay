@@ -8,7 +8,7 @@ import { prepareImport } from "../src/transfer"
 type Fake = ReturnType<typeof fakeClient>
 const adapter = (fake: Fake) => new OpenCodeAdapter(fake.client, FAST_TIMING)
 
-// OpenCode 2.4.1 activates a location asynchronously. A cold one publishes
+// OpenCode activates a location asynchronously. A cold one publishes
 // built-in defaults first (stock agents, stock models, a fallback default
 // model), then its configured providers, agents and plugins.
 function coldLocation(fake: Fake) {
@@ -87,30 +87,6 @@ test("cancellation interrupts the wait for a cold location", async () => {
   const controller = new AbortController()
   fake.controls.beforeRegistry = read => { fake.controls.plugins = []; if (read === 2) controller.abort(new Error("stopped")) }
   await expect(adapter(fake).destination(destination.location, {}, controller.signal)).rejects.toThrow("stopped")
-})
-
-test("session transfer prefers client.experimental.session and falls back to the deprecated aliases", async () => {
-  const fake = fakeClient()
-  const first = prepareImport({ format: "transcript", data: transcript }, destination)
-  await adapter(fake).commit(first)
-  expect(fake.calls.imports).toBe(1)
-  expect(fake.calls.experimental).toBeGreaterThan(0)
-
-  // The 2.2.0 client exposes only `client.session.import/export`.
-  fake.controls.experimental = false
-  const second = prepareImport({ format: "transcript", data: transcript }, destination)
-  const throughLegacy = fake.calls.experimental
-  expect((await adapter(fake).commit(second)).id).toBe(second.pending.sessionID)
-  expect(await adapter(fake).export(first.pending.sessionID)).toMatchObject({ info: { id: first.pending.sessionID } })
-  expect(fake.calls.imports).toBe(2)
-  expect(fake.calls.experimental).toBe(throughLegacy)
-})
-
-test("a client without any transfer API fails the version check", async () => {
-  const fake = fakeClient()
-  fake.controls.experimental = false
-  delete (fake.client.session as Partial<typeof fake.client.session>).import
-  await expect(new OpenCodeAdapter(fake.client).checkVersion()).rejects.toThrow("does not expose session transfer APIs")
 })
 
 test("moved sessions retain recovery identity", async () => {

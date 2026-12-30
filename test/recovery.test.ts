@@ -57,9 +57,13 @@ test("cancel before commit and schema/version failure cause no persistence", asy
   const controller = new AbortController()
   controller.abort()
   await expect(importDocument({ document: { format: "transcript", data: transcript }, destination, adapter: new OpenCodeAdapter(fake.client), store, signal: controller.signal })).rejects.toBeDefined()
-  for (const version of ["2.0.32", "2.1.1", "2.2.0", "2.4.1", "v2.99.0-beta.1", "0.0.0-canary.1"]) {
+  for (const version of ["2.7.0", "v2.7.3", "2.10.0", "v2.99.0-beta.1", "0.0.0-canary.1"]) {
     fake.controls.version = version
     await expect(new OpenCodeAdapter(fake.client).checkVersion()).resolves.toMatchObject({ version })
+  }
+  for (const version of ["2.6.9", "2.0.32", "v2.4.1"]) {
+    fake.controls.version = version
+    await expect(new OpenCodeAdapter(fake.client).checkVersion()).rejects.toThrow("opencode upgrade")
   }
   for (const version of ["1.9.0", "3.0.0", "unknown"]) {
     fake.controls.version = version

@@ -1,9 +1,10 @@
 import {
-  fail,
-  errorMessage
-} from "./chunk-55f1z0qn.js";
+  errorMessage,
+  fail
+} from "./chunk-5eqe3x1r.js";
 
 // src/sources.ts
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve, join } from "node:path";
@@ -21,7 +22,7 @@ async function readSource(input, options = {}) {
   let file;
   try {
     options.signal?.throwIfAborted();
-    file = await open(path, "r");
+    file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
     const stat = await file.stat();
     if (!stat.isFile())
       fail("not_file", "Expected a regular file", path, 2);
@@ -36,7 +37,7 @@ async function readSource(input, options = {}) {
         break;
       total += bytesRead;
     }
-    if (total > stat.size)
+    if (total !== stat.size)
       fail("file_changed", "File changed while reading; retry the import", path);
     let text;
     try {
@@ -56,4 +57,4 @@ async function readSource(input, options = {}) {
 
 export { DEFAULT_MAX_BYTES, checkSize, readSource };
 
-//# debugId=A5876D59BA7B2A1364756E2164756E21
+//# debugId=006952297EF561EC64756E2164756E21

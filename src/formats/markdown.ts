@@ -10,7 +10,7 @@ export function parseMarkdown(text: string): Transcript {
     const start = node.position!.start.offset!
     const end = node.position!.end.offset!
     const raw = text.slice(start, end)
-    const role = node.type === "heading" && node.depth === 2 ? /^ {0,3}##[ \t]+(User|Assistant)[ \t]*$/i.exec(raw) : null
+    const role = node.type === "heading" && node.depth === 2 ? /^ {0,3}##[ \t]+(User|Assistant)(?:[ \t]+#+)?[ \t]*$/i.exec(raw) : null
     if (role) {
       const newline = /^(\r\n|\n|\r)/.exec(text.slice(end))?.[0].length ?? 0
       turns.push({ role: role[1]!.toLowerCase() as "user" | "assistant", start, body: end + newline })

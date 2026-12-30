@@ -157,7 +157,7 @@ test("native import relabels models with the destination model and rebases times
   expect(result.notes.join()).toContain("rebased")
 })
 
-test("assistant first-token timestamps (recorded by OpenCode 2.4.1) are rebased with their message", () => {
+test("assistant first-token timestamps are rebased with their message", () => {
   const source = nativeFixture()
   const assistant = source.messages[1]!
   if (assistant.type !== "assistant") throw new Error()

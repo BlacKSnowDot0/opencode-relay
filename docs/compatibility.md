@@ -2,16 +2,16 @@
 
 ## Target
 
-The plugin targets **OpenCode 2.6.0**. The TUI adapter accepts `2.x` releases and `0.0.0-*` dev builds. The Desktop API is experimental and the GUI targets contract 1.21. Portable schema version `1` is a separate, stable authoring contract.
+The plugin requires **OpenCode 2.7.0 or later** within 2.x, and also accepts `0.0.0-*` dev builds. Older servers are refused with a message that asks to run `opencode upgrade`. The Desktop API is experimental and the GUI targets contract 1.23. Portable schema version `1` is a separate, stable authoring contract.
 
-For native `{ info, messages }` documents, `schemas/native-v2.schema.json` (generated from the 2.4.1 server) enforces the root `{ info, messages }` envelope, message discriminants, and required fields/types while tolerating additive nested fields introduced in newer `2.x` releases. During transfer normalization, both `2.1+`/`2.2+` `native` records and legacy `2.0.x` fields (`providerState`, `providerResultState`, `providerContext`, `compaction.recent`, `reasoning.state`) are archived in provenance and stripped from active messages so exports across `2.0.x`, `2.1.x`, and `2.4.1` import cleanly. The 2.4.1 schema only adds optional fields (`Session.Info.time.busy`, assistant `time.firstToken`) and integer upper bounds; no message variant was added or removed.
+For native `{ info, messages }` documents, `schemas/native-v2.schema.json` (generated from the 2.7.0 server) enforces the root `{ info, messages }` envelope, message discriminants, and required fields/types while tolerating additive nested fields introduced in newer `2.x` releases. Session **files** exported by earlier 2.x releases still import. During transfer normalization, `native` records and `2.0.x` fields (`providerState`, `providerResultState`, `providerContext`, `compaction.recent`, `reasoning.state`) are archived in provenance and stripped from active messages, as is the `credentialID` that 2.7.0 adds to assistant and compaction records. Compared with 2.4.1, the 2.7.0 schema only adds optional fields (`credentialID`, and `data` on running tools); no message variant was added or removed.
 
 Native endpoints:
 
 - `POST /api/experimental/session/import`
 - `GET /api/experimental/session/{sessionID}/export`
 
-OpenCode 2.4.1 keeps both endpoints but moves the Promise client methods: `client.experimental.session.import(...)` and `client.experimental.session.export(...)` are current, and the `client.session.import/export` aliases are deprecated ("removed in the next minor"). The adapter prefers the `experimental` group and falls back to the aliases, which is all the 2.2.0 client exposes. Both return unwrapped session/transfer values. Registry methods such as `agent.list` and `model.default` return location-scoped envelopes with `data`.
+The Promise client exposes them as `client.experimental.session.import(...)` and `client.experimental.session.export(...)`. Both return unwrapped session/transfer values. Registry methods such as `agent.list` and `model.default` return location-scoped envelopes with `data`.
 
 ## Verified behavior
 
@@ -27,16 +27,59 @@ The real-server integration test establishes:
 - A message-ID collision rolls the import back; the destination session is absent afterward.
 - History survives a server restart and can be copied across projects.
 - A freshly started server resolves the configured default model for its first import, although its registries are still filling in (see [Destination resolution](#destination-resolution)).
-- An assistant message's `time.firstToken` stamp (present in 2.4.1, absent in 2.2.0) is rebased together with the rest of its message.
-- Local directory loading uses the package's `./tui` export on OpenCode 2.4.1. This package ships `tui.js` because its earlier 2.2.0 verification found a root `tui` file being resolved instead; 2.4.1 loads the plugin with or without that bridge.
+- An assistant message's `time.firstToken` stamp is rebased together with the rest of its message.
+- Local directory loading uses the package's `./tui` export. The package also ships a root `tui.js` bridge.
 
 ## Destination resolution
 
-OpenCode 2.4.1 activates a location asynchronously. Immediately after a server or project starts, registry reads pass through three states: empty; built-in defaults (stock agents, stock models, and the fallback `opencode/big-pickle` default model); then the configured providers, agents and plugins. The middle state looks valid, so a single read resolved the fallback model, and a continuation prompt went to that provider instead of the configured one.
+OpenCode activates a location asynchronously. Immediately after a server or project starts, registry reads pass through three states: empty; built-in defaults (stock agents, stock models, and the fallback `opencode/big-pickle` default model); then the configured providers, agents and plugins. The middle state looks valid, so a single read resolved the fallback model, and a continuation prompt went to that provider instead of the configured one.
 
-`OpenCodeAdapter.destination` therefore reads the location, agent, model, default-model and plugin registries together until the plugin registry is non-empty (the last to fill on 2.4.1) and the inputs to resolution are unchanged on a confirming read. An already active location needs one confirming read (150 ms). A cold location, or a server that lists no plugins, waits for 600 ms of unchanged reads. Waiting is capped at 5 s and then proceeds with the last snapshot, so a genuinely invalid selection still produces its normal error instead of a hang. `/import-cancel` interrupts the wait.
+`OpenCodeAdapter.destination` therefore reads the location, agent, model, default-model and plugin registries together until the plugin registry is non-empty (the last to fill) and the inputs to resolution are unchanged on a confirming read. An already active location needs one confirming read (150 ms). A cold location, or a server that lists no plugins, waits for 600 ms of unchanged reads. Waiting is capped at 5 s and then proceeds with the last snapshot, so a genuinely invalid selection still produces its normal error instead of a hang. `/import-cancel` interrupts the wait.
+
+## Editing in place
+
+`/import-edit` in an open session, on a session picked from the list, or with `session <id>` changes that session and keeps its ID. Files, pasted text, `/import session <id>` and transfers between servers still create new sessions.
+
+OpenCode has no endpoint that changes a message, and an import over an existing ID answers `ConflictError`. A save therefore removes the session, which also removes its subagent sessions, and imports all of them again under their own IDs. `src/replace.ts` computes the edited history and `src/in-place.ts` performs the save:
+
+1. The session must be idle and still match what was opened for editing. Every session below it is exported too.
+2. The save is refused, with nothing changed, when it would lose something (see below).
+3. The originals are written to a backup and read back.
+4. Each import is sent once while the sessions still exist. OpenCode validates the whole request before it answers `ConflictError`, so a rejected history or a proxy's size limit is found before anything is removed.
+5. Everything is compared with the backup once more, then removed, imported (parents first) and verified by export.
+
+A save that only changes the title uses the normal update endpoint. Cancelling works until step 5. After that the save finishes or is rolled back. If a step fails, Relay looks at what the server holds and restores the originals. It never removes a session whose history it did not write. If the restore fails as well, the message names the backup file.
+
+### What an edit changes
+
+Messages that are not edited keep their IDs, times, model, tool calls and provider state. Inserted messages get IDs that sort between their neighbours, which `/undo` depends on.
+
+- An edited or removed reply loses its saved reasoning and provider state, because those describe the original text. Provider-hosted tool calls in it become text.
+- Edited tool output is labeled as edited. The call and the saved reasoning stay.
+- Summaries created after the first change are disabled, so the corrected history is used instead.
+- Turns hidden by a staged `/undo` are left alone and stay hidden.
+
+### What is refused
+
+A save stops before removing anything if the session or one of its subagent sessions has `/btw` side threads, queued messages, open permission requests or questions, background jobs, a running terminal, an undo that also changed files, or a reply or command that never finished (OpenCode leaves those out of exports). It also stops if the session is itself a `/btw` thread, if its parent is gone, if its directory belongs to another project now, or if an earlier edit of it is unfinished.
+
+### What is not preserved
+
+- The "last updated" time becomes the time of the save, for the subagent sessions as well.
+- Variables of Code Mode, the working directory of the experimental persistent shell, the server's internal event log and the prompt cache are lost. OpenCode offers no way to read them, so Relay cannot warn about them.
+- In open clients the session closes for a moment, and OpenCode shows its own "was deleted" notice. Relay reopens it, at its old tab position. A pinned session is unpinned, and the draft model and agent selection for it is cleared.
+
+A staged undo, saved instruction entries and phone notification settings are not part of an import. Relay puts them back separately.
+
+### Backups
+
+Backups are stored in `$XDG_DATA_HOME/opencode-relay/backups`, or `~/.local/share/opencode-relay/backups`. **They contain the full text of the original session and its subagent sessions.** The directory has mode 0700 and the files 0600. In the TUI they are on the machine that runs the TUI. In Desktop they are on the machine of the local server.
+
+A backup is unfinished until its session is verified. The five newest finished backups are kept, for at most 30 days, and older ones are deleted when a later save finishes. Unfinished backups are never deleted. After a crash the TUI points to `/import recover`, which restores the sessions that are missing and leaves existing ones as they are. **Ctrl+D** there marks a backup as finished without restoring it.
 
 ## Native records
+
+These rules apply to imports, which create a new session.
 
 | Record | Import treatment |
 | --- | --- |
@@ -86,17 +129,17 @@ Each completed import is recorded in the plugin's durable storage under `history
 
 The package exports three OpenCode plugin parts alongside its library entrypoint (`.`):
 
-- `./server` (`dist/server.js`): registers the `opencode-import` RPC methods `args`, `prepare` and `digest` for argument parsing, validation and normalization, and SHA-256 fingerprints. None of these methods opens a file or makes an outbound request.
+- `./server` (`dist/server.js`): registers the `opencode-import` RPC methods. `args`, `digest`, `inspect`, `prepare` and `replace` parse, validate and transform what they are given, without opening a file or making a request. `backup-write`, `backup-list`, `backup-read` and `backup-done` only touch Relay's backup directory and take generated IDs, never paths.
 - `./tui` (`dist/tui.js`): terminal UI plugin (`@opencode/plugin/tui`).
-- `./gui-experimental` (`gui/plugin.toml`): [Psychoscript source](https://opencode.ai/docs/build/plugins/gui) for the [2.6.0 contract](https://github.com/anomalyco/opencode/blob/v2.6.0/packages/desktop/crates/opencode-plugin-spec/docs/api.md). `build:gui` checks the JavaScript against the published host declarations.
+- `./gui-experimental` (`gui/plugin.toml`): [Psychoscript source](https://opencode.ai/docs/build/plugins/gui) for the [2.7.0 contract](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/desktop/crates/opencode-plugin-spec/docs/api.md). `build:gui` checks the JavaScript against the published host declarations.
 
 `gui/app.js` contributes the File menu item. A shared memory value signals the focused window. `gui/init.js` contributes commands, the location menu slot, a multiline editor and native selection dialogs. Desktop's stores hold pending records, recent imports and model preferences. No automatic import of the legacy Electron stores is attempted.
 
-`gui/transfer.js` uses `Server.RequestAsync` with explicit server keys and the 2.6.0 HTTP response envelopes. The local server handles validation, including for remote imports, so it receives the selected source text or session export. The remote server only needs the built-in experimental transfer API. `server-write` permits the RPC and import requests. `process` permits a fixed Node.js file reader because `Workspace.ReadFileAsync` is limited to the active local workspace. The path and byte limit travel on stdin. File import requires Node.js 22+ on PATH. Pending metadata is stored before the write and removed after verified readback. Cancellation during a write allows the write and verification to finish.
+`gui/transfer.js` uses `Server.RequestAsync` with explicit server keys and the 2.7.0 HTTP response envelopes. The local server handles validation, including for remote imports, so it receives the selected source text or session export. The remote server only needs the built-in experimental transfer API. `server-write` permits the RPC and import requests. `process` permits a fixed Node.js file reader because `Workspace.ReadFileAsync` is limited to the active local workspace. The path and byte limit travel on stdin. File import requires Node.js 22+ on PATH. Pending metadata is stored before the write and removed after verified readback. Cancellation during a write allows the write and verification to finish.
 
 ## Packaging
 
-`@opencode/plugin` and `@opencode/client` are optional peers pinned to 2.6.0 for development. The server and TUI supply the runtime plugin SDK, and Desktop supplies `@opencode/plugin` and `@opencode/ui` in the GUI runtime. Code that compiles against the package's published types needs both SDK packages installed by the consumer.
+`@opencode/plugin` and `@opencode/client` are optional peers (`>=2.7.0 <3.0.0`) pinned to 2.7.0 for development. The server and TUI supply the runtime plugin SDK, and Desktop supplies `@opencode/plugin` and `@opencode/ui` in the GUI runtime. Code that compiles against the package's published types needs both SDK packages installed by the consumer.
 
 ## Verification commands
 
@@ -113,4 +156,4 @@ The integration provider is a local HTTP recording fixture. It supplies determin
 
 Integration and TUI tests prefer the installed CLI over ancestor `node_modules/.bin` shims. Set `OPENCODE_IMPORT_CLI` to test a specific executable. The Desktop integration test loads the actual GUI files with simulated host services and uses real HTTP requests against two isolated servers. `test:desktop` separately verifies registration in the installed, headless Desktop app (`OPENCODE_DESKTOP` overrides its path).
 
-The TUI smoke test loads the actual package entrypoint, sends `/import` from the home screen, verifies displayed history, and pastes a second transcript from inside a session. It then opens `/import history`, repeats the file import with Ctrl+R, and removes every entry with Ctrl+D; three removal cycles prove that exactly three imports were recorded, and the repeated import proves that entries are listed newest first. It compares screen text with whitespace removed, because OpenCode 2.4.1 draws styled titles and key hints without literal spaces in the output stream. Screen output is cumulative, so later steps only trust text emitted after a marker, and waits are tied to observable results (a session appearing on the server, its content being drawn) rather than fixed delays. Set `OPENCODE_IMPORT_PACKAGE` to an installed package directory to exercise a packed installation.
+The TUI smoke test loads the actual package entrypoint, sends `/import` from the home screen, verifies displayed history, and pastes a second transcript from inside a session. It then opens `/import history`, repeats the file import with Ctrl+R, and removes every entry with Ctrl+D; three removal cycles prove that exactly three imports were recorded, and the repeated import proves that entries are listed newest first. Last, it edits the open session with `/import-edit`, checks that the same session is shown again with its subagent session, continues it, and runs `/undo`. It compares screen text with whitespace removed, because OpenCode draws styled titles and key hints without literal spaces in the output stream. Screen output is cumulative, so later steps only trust text emitted after a marker, and waits are tied to observable results (a session appearing on the server, its content being drawn) rather than fixed delays. Set `OPENCODE_IMPORT_PACKAGE` to an installed package directory to exercise a packed installation.

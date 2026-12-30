@@ -1,9 +1,9 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-import"
 name = "Relay for OpenCode"
-version = "0.6.0"
-contract = "1.21"
-description = "Preview, edit and import conversations as new sessions."
+version = "0.7.0"
+contract = "1.23"
+description = "Edit sessions in place and import conversations as new sessions."
 app = "app.js"
 capabilities = ["server-write", "process"]
 

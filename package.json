@@ -1,6 +1,6 @@
 {
   "name": "opencode-import",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "OpenCode plugin to edit session history and tool results, or import chats from Claude Code, Codex CLI, ChatGPT and Oh My Pi.",
   "repository": { "type": "git", "url": "git+https://github.com/BlacKSnowDot0/opencode-relay.git" },
   "homepage": "https://github.com/BlacKSnowDot0/opencode-relay#readme",
@@ -59,8 +59,8 @@
     "mdast-util-from-markdown": "2.1.0"
   },
   "peerDependencies": {
-    "@opencode/client": ">=2.0.0 <3.0.0",
-    "@opencode/plugin": ">=2.0.0 <3.0.0"
+    "@opencode/client": ">=2.7.0 <3.0.0",
+    "@opencode/plugin": ">=2.7.0 <3.0.0"
   },
   "peerDependenciesMeta": {
     "@opencode/client": {
@@ -79,8 +79,8 @@
   },
   "devDependencies": {
     "@lydell/node-pty": "1.2.0-beta.15",
-    "@opencode/client": "2.6.0",
-    "@opencode/plugin": "2.6.0",
+    "@opencode/client": "2.7.0",
+    "@opencode/plugin": "2.7.0",
     "@types/bun": "1.4.5",
     "typescript": "7.0.2"
   }
