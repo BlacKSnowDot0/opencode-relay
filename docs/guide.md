@@ -49,13 +49,16 @@ Relay refuses to edit in place when deletion would lose something it cannot rest
 ## Install from GitHub
 
 ```sh
-opencode plugin add github:BlacKSnowDot0/opencode-relay#main
+opencode plugin add github:BlacKSnowDot0/opencode-relay#v0.7.0
 ```
 
-This global installation follows `main`. Use `opencode plugin list` to check the installation. To remove the plugin:
+This installs a [release](https://github.com/BlacKSnowDot0/opencode-relay/releases) globally and stays on it. Use `#main` instead of the version to follow every update. Use `opencode plugin list` to check the installation.
+
+To switch versions, remove the installed one first. Adding another version does not replace it, and two copies conflict. For example, to move from `main` to a release:
 
 ```sh
 opencode plugin remove github:BlacKSnowDot0/opencode-relay#main
+opencode plugin add github:BlacKSnowDot0/opencode-relay#v0.7.0
 ```
 
 ## Install from this checkout
