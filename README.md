@@ -23,7 +23,7 @@ Insert a message, revise a saved system update, or correct a tool result. Change
 opencode plugin add github:BlacKSnowDot0/opencode-relay#v0.7.0
 ```
 
-This installs the prebuilt plugin globally for **OpenCode Desktop and the TUI** and stays on this [release](https://github.com/BlacKSnowDot0/opencode-relay/releases). Use `#main` instead to follow every update. [Switching versions](docs/guide.md#install-from-github) No npm account or build step is required.
+This installs the prebuilt plugin globally for **OpenCode Desktop and the TUI** and stays on this [release](https://github.com/BlacKSnowDot0/opencode-relay/releases). Use `#main` instead to follow every update. See [switching versions](docs/guide.md#install-from-github). No npm account or build step is required.
 
 In Desktop, approve Relay in **Settings → Extensions → Plugins**. Local file imports use [Node.js 22+](https://nodejs.org/) on your PATH. Requires OpenCode 2.7.0 or a later 2.x release.
 
