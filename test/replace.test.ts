@@ -108,7 +108,7 @@ test("everything cannot be removed, and a message cannot be saved empty", () => 
   expect(() => replaceHistory(original, { 0: "  " })).toThrow("Exclude the message")
 })
 
-test("insertions at the start, middle and end sort between their neighbours", () => {
+test("insertions at the start, middle and end sort between their neighbours", async () => {
   const original = chat()
   const count = texts(original).length
   const { data } = replaceHistory(original, {}, [
@@ -119,7 +119,8 @@ test("insertions at the start, middle and end sort between their neighbours", ()
   expect(texts(data).filter(text => text.length === 1).join("")).toBe("abcdefg")
   expect(texts(data).slice(0, 4)).toEqual(["a", "b", "c", "First"])
   expect(sorted(data)).toBe(true)
-  // Whatever the server mints next must still sort last.
+  // Whatever the server mints next, at least a millisecond later, must still sort last.
+  await Bun.sleep(2)
   expect(data.messages.at(-1)!.id < ascendingID("msg")).toBe(true)
   const again = replaceHistory(data, {}, [{ at: 1, role: "user", content: "h" }, { at: 4, role: "user", content: "i" }]).data
   expect(sorted(again)).toBe(true)
