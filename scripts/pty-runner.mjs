@@ -5,7 +5,7 @@ import { createInterface } from "node:readline"
 
 const options = JSON.parse(readFileSync(process.argv[2], "utf8"))
 const terminal = spawn(options.executable, options.args, {
-  name: "xterm-256color", cols: 120, rows: 40, cwd: options.cwd,
+  name: "xterm-256color", cols: options.cols ?? 120, rows: options.rows ?? 40, cwd: options.cwd,
   env: { ...options.env, TERM: "xterm-256color", COLORTERM: "truecolor" },
 })
 const emit = value => process.stdout.write(JSON.stringify(value) + "\n")

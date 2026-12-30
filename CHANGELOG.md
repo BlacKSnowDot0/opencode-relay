@@ -9,6 +9,7 @@
 - **Requires OpenCode 2.7.0 or a later 2.x release.** Desktop uses GUI contract 1.23. Exports from older 2.x versions still import.
 - Claude Code and Codex imports leave out rewound turns, local command output and injected context. ChatGPT imports include voice transcriptions, and Oh My Pi imports find the session name.
 - Fix apostrophes in unquoted paths, closed Markdown headings such as `## User ##`, line numbers in JSONL errors, and named pipes that hung an import.
+- New demo and a `stuck-on-mysql.json` example to try.
 - Adding a message at the end no longer disables the last summary, and the session picker no longer offers an empty last page.
 
 ## 0.6.0 — Edit saved tool results

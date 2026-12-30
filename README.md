@@ -29,26 +29,26 @@ In Desktop, approve Relay in **Settings → Extensions → Plugins**. Local file
 
 Run **`/import-edit`** in an idle session to edit its history, or **`/import`** to bring in another conversation. If you already use a local copy of `opencode-import`, remove its config entry before installing. [Manual setup and permissions](docs/guide.md#install-from-this-checkout)
 
-## Fix a tool result from 20 messages ago
+## “You’re absolutely right!” (it’s still MySQL)
 
-You asked for the beta price. The launch price is $29. Correct the instruction and the saved `read` result while keeping the next 20 messages.
+Early in the session, the model decided your project uses MySQL. You correct it. It agrees, then writes MySQL again, because that first message is still in its history. Fix the message, delete the argument and ask again.
 
 <p align="center">
-  <a href="media/relay-demo.mp4"><img src="media/preview.gif" alt="Edit a saved read result from $19 to $29 at row 10 and keep all 30 messages" width="720"></a>
+  <a href="media/relay-demo.mp4"><img src="media/preview.gif" alt="A model keeps writing MySQL after being told the project uses Postgres. Relay edits the original message, removes the argument and saves the same session. Asked again, the model writes Postgres." width="880"></a>
 </p>
 
-<p align="center"><sub><a href="media/relay-demo.mp4">Watch the 31-second terminal recording</a> · <a href="media/review.png">Inspect the Desktop comparison</a> · <a href="examples/pricing.json">Get the example</a></sub></p>
-
-The recording uses a sample session and a local test provider that echoes the saved result and last request from the next prompt.
+<p align="center"><sub><a href="media/relay-demo.mp4">Watch in full quality</a> · <a href="examples/stuck-on-mysql.json">Get the example</a> · Recorded in the real OpenCode TUI. A local script stands in for the model and picks its reply from the history it receives. <a href="scripts/demo">See how</a>.</sub></p>
 
 ## Try it in a minute
 
-Download [pricing.json](examples/pricing.json) using GitHub’s **Download raw file** button. Open it with `/import` in Desktop and select **Import copy**.
+Download [stuck-on-mysql.json](examples/stuck-on-mysql.json) using GitHub’s **Download raw file** button. Open it with `/import` in Desktop and select **Import copy**.
 
-1. In the idle session, run `/import-edit`. Search for `#9` and press Enter.
-2. Change “Use the beta price.” to “Use the launch price.”
-3. Click **Next** and **Compare**. In the right pane, change the saved `read` result from `$19` to `$29`.
-4. Click **Save changes**. The same session reopens. The last request, “Add a Spanish version,” is still there. The [integration test](integration/mid-chat.test.ts) verifies the edited result reaches the next prompt and all 20 later messages survive.
+1. In the new session, run `/import-edit` and select row 2.
+2. Change “This project uses MySQL.” to “This project uses Postgres.”
+3. Select row 4 and click **Keep through here** to drop the argument below it.
+4. Click **Save changes**. The same session reopens. Ask for the query again.
+
+Relay can also correct saved tool results, such as an outdated file the model read. An [integration test](integration/mid-chat.test.ts) checks that the correction reaches the next prompt and all 20 later messages survive.
 
 Want to try a Claude Code import? Open [checkout.jsonl](examples/checkout.jsonl), exclude the settings tangent in turn 5 and revise the retry advice in turn 3. The [integration test](integration/checkout.test.ts) checks which messages reach the next prompt.
 

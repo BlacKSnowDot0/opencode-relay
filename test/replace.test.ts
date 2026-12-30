@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { SessionMessageInfo, SessionTransferData } from "@opencode/client"
-import { review } from "../src"
+import { parseTranscript, review } from "../src"
 import { replaceHistory } from "../src/replace"
 import { ascendingID } from "../src/transfer"
 import { nativeFixture } from "./fixtures"
@@ -162,4 +162,16 @@ test("a staged undo keeps its boundary and its undone turns", () => {
   expect(data.messages.at(-1)).toEqual(original.messages[4]!)
   expect(data.messages.at(-2)).toMatchObject({ text: "Before the undone turn" })
   expect(sorted(data)).toBe(true)
+})
+
+test("README example: correct the first answer and drop the argument", async () => {
+  const { messages } = parseTranscript(await Bun.file("examples/stuck-on-mysql.json").json())
+  const original = session(messages.map(({ role, content }, i) => {
+    const id = `msg_example${String(i).padStart(3, "0")}`
+    return role === "user" ? user(id, content) : reply(id, [{ type: "text", text: content }])
+  }))
+  const drop = Object.fromEntries([4, 5, 6, 7, 8, 9].map(i => [i, null]))
+  const { data } = replaceHistory(original, { 1: "Done. This project uses Postgres.", ...drop })
+  expect(data.messages.map(m => m.id)).toEqual(original.messages.slice(0, 4).map(m => m.id))
+  expect(JSON.stringify(data.messages)).not.toMatch(/mysql/i)
 })
