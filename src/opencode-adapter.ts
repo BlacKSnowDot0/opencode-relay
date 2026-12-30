@@ -1,18 +1,12 @@
-import type { AgentInfo, LocationPublicRef, ModelInfo, ModelRef, OpenCodeClient, SessionInfo, SessionMessageInfo, SessionTransferData } from "@opencode/client"
+import type { AgentInfo, LocationPublicRef, ModelInfo, ModelRef, OpenCodeClient, SessionInfo } from "@opencode/client"
 import type { Destination, PendingImport, PreparedImport } from "./types"
 import { withAbort } from "./async"
 import { errorTag, fail, isRecord } from "./errors"
 import { META, canonical, fingerprint } from "./transfer"
 import { parseNative } from "./formats/native"
 
-const SUPPORTED_VERSION = /^v?(?:2\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|0\.0\.0-[0-9A-Za-z.-]+(?:\+[0-9A-Za-z.-]+)?)$/i
-
-// The session transfer calls the importer needs. Described structurally, rather
-// than with SDK type names, so the adapter type-checks against any 2.x SDK.
-export interface TransferApi {
-  import(input: { info: SessionInfo; messages: SessionMessageInfo[]; location?: LocationPublicRef }, options?: { signal?: AbortSignal }): Promise<SessionInfo>
-  export(input: { sessionID: string }, options?: { signal?: AbortSignal }): Promise<SessionTransferData>
-}
+// 2.7.0 and later 2.x releases, plus 0.0.0-* development builds.
+const SUPPORTED_VERSION = /^v?(?:2\.(?:[7-9]|[1-9]\d+)\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|0\.0\.0-[0-9A-Za-z.-]+(?:\+[0-9A-Za-z.-]+)?)$/i
 
 // How long destination resolution waits for a location's registries.
 export interface RegistryTiming {
@@ -55,29 +49,12 @@ export class OpenCodeAdapter {
   serverLabel?: string
   constructor(readonly client: OpenCodeClient, readonly timing: RegistryTiming = REGISTRY_TIMING) {}
 
-  // OpenCode 2.4.1 moved session transfer to `client.experimental.session` and
-  // deprecated the `client.session.import/export` aliases ("removed in the next
-  // minor"). Clients without that group, such as 2.2.0, expose only the aliases,
-  // so prefer the new group.
-  private resolveTransfer(): TransferApi | undefined {
-    const modern = (this.client as OpenCodeClient & { experimental?: { session?: Partial<TransferApi> } }).experimental?.session
-    if (typeof modern?.import === "function" && typeof modern.export === "function") return modern as TransferApi
-    const legacy = (this.client as { session?: Partial<TransferApi> }).session
-    if (typeof legacy?.import === "function" && typeof legacy.export === "function") return legacy as TransferApi
-    return undefined
-  }
-
-  private transfer(): TransferApi {
-    return this.resolveTransfer() ?? fail("version", "This OpenCode client does not expose session transfer APIs")
-  }
-
   async checkVersion(signal?: AbortSignal) {
     const info = await this.client.server.info({ signal })
     if (!SUPPORTED_VERSION.test(info.version.trim())) {
-      fail("version", `This build supports OpenCode 2.x; the connected server reports ${info.version}.`)
-    }
-    if (!this.resolveTransfer()) {
-      fail("version", `Connected OpenCode server (${info.version}) does not expose session transfer APIs.`)
+      fail("version", /^v?2\./.test(info.version.trim())
+        ? `Relay needs OpenCode 2.7.0 or later; the connected server is ${info.version}. Run "opencode upgrade", then restart OpenCode.`
+        : `Relay supports OpenCode 2.7.0 and later 2.x releases; the connected server reports ${info.version}.`)
     }
     this.serverLabel = (info.urls ?? []).flatMap(url => {
       try { return [new URL(url).origin] } catch { return [] }
@@ -85,7 +62,7 @@ export class OpenCodeAdapter {
     return info
   }
 
-  // OpenCode 2.4.1 activates a location asynchronously. A cold location first
+  // OpenCode activates a location asynchronously. A cold location first
   // publishes built-in defaults (stock agents, stock models, a fallback default
   // model) and only then its configured providers, agents and plugins, which
   // the plugin registry reflects last. Reading once can resolve the wrong model
@@ -165,10 +142,10 @@ export class OpenCodeAdapter {
   }
 
   async export(sessionID: string, signal?: AbortSignal) {
-    const transfer = this.transfer()
+    const transfer = this.client.experimental.session
     for (let attempt = 0; attempt < 3; attempt++) {
       signal?.throwIfAborted()
-      if ((await this.client.session.active({ signal }))[sessionID]) fail("session_busy", "The source session is still running. Import it after it becomes idle.")
+      if ((await this.client.session.active({ signal }))[sessionID]) fail("session_busy", "The source session is still running. Try again when it is idle.")
       const before = await this.client.session.get({ sessionID }, { signal })
       const first = parseNative(await transfer.export({ sessionID }, { signal }))
       const second = parseNative(await transfer.export({ sessionID }, { signal }))
@@ -193,7 +170,7 @@ export class OpenCodeAdapter {
   async reconcile(pending: PendingImport, signal?: AbortSignal): Promise<SessionInfo | undefined> {
     const info = await this.find(pending, signal)
     if (!info) return
-    const exported = await this.transfer().export({ sessionID: info.id }, { signal })
+    const exported = await this.client.experimental.session.export({ sessionID: info.id }, { signal })
     if (fingerprint(exported.messages.slice(0, pending.count)) !== pending.historyFingerprint) {
       fail("readback", `Session ${info.id} exists, but its imported history differs. Inspect it using /sessions.`)
     }
@@ -204,7 +181,7 @@ export class OpenCodeAdapter {
     let info = await this.reconcile(prepared.pending, signal)
     if (info) return info
     try {
-      info = await this.transfer().import({ ...prepared.data, location: prepared.data.info.location }, { signal })
+      info = await this.client.experimental.session.import({ ...prepared.data, location: prepared.data.info.location }, { signal })
     } catch (error) {
       // An aborted request can have committed. Reconcile independently of its signal.
       try { info = await this.reconcile(prepared.pending, AbortSignal.timeout(15_000)) } catch { /* pending record remains for explicit recovery */ }

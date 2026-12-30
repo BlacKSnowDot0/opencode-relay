@@ -1,12 +1,13 @@
 import { fail } from "./errors"
 
-// Backslashes are path characters, not POSIX shell escapes.
+// Backslashes are path characters, not POSIX shell escapes, and so is an
+// apostrophe inside a word: C:\Users\O'Brien\chat.json.
 export function tokenize(input: string): string[] {
   const result: string[] = []
   let value = "", quote = "", started = false
   for (const char of input) {
     if (quote) { if (char === quote) quote = ""; else value += char; started = true }
-    else if (char === '"' || char === "'") { quote = char; started = true }
+    else if (char === '"' || (char === "'" && !started)) { quote = char; started = true }
     else if (/\s/.test(char)) { if (started) { result.push(value); value = ""; started = false } }
     else { value += char; started = true }
   }

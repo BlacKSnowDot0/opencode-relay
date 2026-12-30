@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "Generated from the OpenCode 2.4.1 server /openapi.json by integration/probe.ts",
+  "$comment": "Generated from the OpenCode 2.7.0 server /openapi.json by integration/probe.ts",
   "$ref": "#/components/schemas/SessionTransfer.Data",
   "components": {
     "schemas": {
@@ -723,7 +723,8 @@
         "required": [
           "name"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "An agent @-mentioned in the prompt, such as @explore, to suggest the model use it. Only the @name in text reaches the model; this records which agent it names and doesn't change the session's own agent."
       },
       "Prompt.SkillAttachment": {
         "type": "object",
@@ -1029,6 +1030,9 @@
           "model": {
             "$ref": "#/components/schemas/Model.Ref"
           },
+          "credentialID": {
+            "$ref": "#/components/schemas/Credential.ID"
+          },
           "content": {
             "type": "array",
             "items": {
@@ -1102,6 +1106,9 @@
           "content"
         ],
         "additionalProperties": false
+      },
+      "Credential.ID": {
+        "type": "string"
       },
       "Session.Message.Assistant.Text": {
         "type": "object",
@@ -1263,7 +1270,8 @@
           },
           "metadata": {
             "type": "object"
-          }
+          },
+          "data": {}
         },
         "required": [
           "status",
@@ -1576,6 +1584,9 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Ref"
+          },
+          "credentialID": {
+            "$ref": "#/components/schemas/Credential.ID"
           },
           "native": {
             "$ref": "#/components/schemas/Session.Message.Native"

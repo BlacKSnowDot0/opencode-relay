@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test"
+import { join } from "node:path"
 import { editedCopy, parseDocument, review } from "../src"
+import { Backups } from "../src/backup"
+import { InPlaceEditor } from "../src/in-place"
+import { replaceHistory } from "../src/replace"
 import { OpenCodeAdapter } from "../src/opencode-adapter"
 import { prepareImport } from "../src/transfer"
 import { startServer } from "./server"
@@ -13,13 +17,15 @@ test("edit a saved system update and insert a turn before continuing", async () 
     const doc = parseDocument(await Bun.file("examples/pricing.json").text())
     const source = editedCopy(doc, {}, [{ at: 8, role: "system", content: "Prior project update" }])
     const original = await adapter.commit(prepareImport(source, target))
-    const exported = { format: "native" as const, data: await adapter.export(original.id) }
-    expect(review(exported).messages[8]).toMatchObject({ role: "system", content: "Prior project update" })
-    const edited = editedCopy(exported, { 8: "Corrected project update" }, [
+    const exported = await adapter.export(original.id)
+    expect(review({ format: "native", data: exported }).messages[8]).toMatchObject({ role: "system", content: "Prior project update" })
+    const { data: edited } = replaceHistory(exported, { 8: "Corrected project update" }, [
       { at: 9, role: "user", content: "Add currency labels." },
       { at: 9, role: "assistant", content: "I will include USD." },
     ])
-    const { id: sessionID } = await adapter.commit(prepareImport(edited, target))
+    const editor = new InPlaceEditor(adapter, new Backups(join(server.directory, "backups")))
+    const { session: { id: sessionID } } = await editor.save({ original: exported, edited })
+    expect(sessionID).toBe(original.id)
     const saved = await adapter.export(sessionID)
     expect(saved.messages.slice(8, 12).map(m => m.type)).toEqual(["system", "user", "assistant", "user"])
     const text = "Summarize the updates."

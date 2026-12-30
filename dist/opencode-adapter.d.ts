@@ -1,19 +1,5 @@
-import type { AgentInfo, LocationPublicRef, ModelInfo, ModelRef, OpenCodeClient, SessionInfo, SessionMessageInfo, SessionTransferData } from "@opencode/client";
+import type { AgentInfo, LocationPublicRef, ModelInfo, ModelRef, OpenCodeClient, SessionInfo } from "@opencode/client";
 import type { Destination, PendingImport, PreparedImport } from "./types";
-export interface TransferApi {
-    import(input: {
-        info: SessionInfo;
-        messages: SessionMessageInfo[];
-        location?: LocationPublicRef;
-    }, options?: {
-        signal?: AbortSignal;
-    }): Promise<SessionInfo>;
-    export(input: {
-        sessionID: string;
-    }, options?: {
-        signal?: AbortSignal;
-    }): Promise<SessionTransferData>;
-}
 export interface RegistryTiming {
     /** Pause between registry reads while a location is still activating. */
     readonly intervalMs: number;
@@ -36,8 +22,6 @@ export declare class OpenCodeAdapter {
     readonly timing: RegistryTiming;
     serverLabel?: string;
     constructor(client: OpenCodeClient, timing?: RegistryTiming);
-    private resolveTransfer;
-    private transfer;
     checkVersion(signal?: AbortSignal): Promise<import("@opencode/client").ServerInfo>;
     private registry;
     destination(location: LocationPublicRef, selection: {
@@ -50,7 +34,7 @@ export declare class OpenCodeAdapter {
         model?: ModelRef;
         inferred?: boolean;
     }): Destination;
-    export(sessionID: string, signal?: AbortSignal): Promise<SessionTransferData>;
+    export(sessionID: string, signal?: AbortSignal): Promise<import("@opencode/client").SessionTransferData>;
     find(pending: PendingImport, signal?: AbortSignal): Promise<SessionInfo | undefined>;
     reconcile(pending: PendingImport, signal?: AbortSignal): Promise<SessionInfo | undefined>;
     commit(prepared: PreparedImport, signal?: AbortSignal): Promise<SessionInfo>;

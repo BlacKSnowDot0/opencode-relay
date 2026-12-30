@@ -2,7 +2,7 @@ import type { Issue } from "./types"
 
 export class ImportError extends Error {
   constructor(public readonly issues: Issue[], public readonly exitCode = 1) {
-    super(issues.map(i => `${i.path}: ${i.message}`).join("\n"))
+    super(issues.map(i => i.path === "$" ? i.message : `${i.path}: ${i.message}`).join("\n"))
     this.name = "ImportError"
   }
 }

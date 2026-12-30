@@ -21,3 +21,9 @@ test("history is a command only as a lone positional", () => {
   expect(parseArguments("./history")).toEqual({ kind: "file", value: "./history", title: undefined })
   expect(() => parseArguments("a path.json")).toThrow("history")
 })
+test("an apostrophe inside an unquoted path is literal", () => {
+  expect(parseArguments("C:\\Users\\O'Brien\\chat.json")).toEqual({ kind: "file", value: "C:\\Users\\O'Brien\\chat.json", title: undefined })
+  expect(parseArguments("./don't.md --title 'It is'")).toEqual({ kind: "file", value: "./don't.md", title: "It is" })
+  expect(tokenize('C:\\"My Files"\\a.json')).toEqual(["C:\\My Files\\a.json"])
+  expect(() => tokenize("'unclosed")).toThrow("Unclosed")
+})

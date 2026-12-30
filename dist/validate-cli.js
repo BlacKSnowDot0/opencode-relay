@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import {
-  ImportError2,
-  fail,
-  errorMessage,
-  parseDocument2
-} from "./chunk-55f1z0qn.js";
-import {
   readSource
-} from "./chunk-k4m4ahss.js";
+} from "./chunk-ebsg2dq4.js";
+import {
+  ImportError,
+  errorMessage,
+  fail,
+  parseDocument
+} from "./chunk-5eqe3x1r.js";
 
 // src/validate-cli.ts
 async function main(args) {
@@ -22,20 +22,20 @@ Validates a single supported conversation offline.`);
     if (positional.length !== 2 || positional[0] !== "validate")
       fail("arguments", "Usage: opencode-import validate <file> [--json]", "$", 2);
     const source = await readSource(positional[1]);
-    const document = parseDocument2(source.text, source.path);
+    const document = parseDocument(source.text, source.path);
     const title = document.format === "native" ? document.data.info.title : document.data.title;
     const result = { valid: true, format: document.format, title, messageCount: document.data.messages.length, errors: [] };
     console.log(json ? JSON.stringify(result) : `Valid ${result.format}: ${title ?? "Untitled"} (${result.messageCount} messages)`);
     return 0;
   } catch (error) {
-    const issues = error instanceof ImportError2 ? error.issues : [{ code: "unexpected", path: "$", message: errorMessage(error) }];
+    const issues = error instanceof ImportError ? error.issues : [{ code: "unexpected", path: "$", message: errorMessage(error) }];
     const result = { valid: false, errors: issues };
     if (json)
       console.log(JSON.stringify(result));
     else
       console.error(issues.map((i) => `${i.path}: ${i.message}`).join(`
 `));
-    return error instanceof ImportError2 ? error.exitCode : 2;
+    return error instanceof ImportError ? error.exitCode : 2;
   }
 }
 process.exitCode = await main(process.argv.slice(2));
@@ -43,4 +43,4 @@ export {
   main
 };
 
-//# debugId=63AD711BE8163DB264756E2164756E21
+//# debugId=00DA8374904F61D364756E2164756E21

@@ -1,6 +1,6 @@
 {
   "name": "opencode-import",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "OpenCode plugin to edit session history and tool results, or import chats from Claude Code, Codex CLI, ChatGPT and Oh My Pi.",
   "repository": { "type": "git", "url": "git+https://github.com/BlacKSnowDot0/opencode-relay.git" },
   "homepage": "https://github.com/BlacKSnowDot0/opencode-relay#readme",

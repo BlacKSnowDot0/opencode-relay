@@ -61,6 +61,10 @@ describe("Markdown", () => {
     const text = `# Title\r\n\r\n## User\r\n${body}## Assistant\r\nDone\r\n`
     expect(parseMarkdown(text)).toEqual({ format: "opencode-transcript", version: 1, title: "Title", messages: [{ role: "user", content: body }, { role: "assistant", content: "Done\r\n" }] })
   })
+  test("accepts closed ATX role headings like closed titles", () => {
+    expect(parseMarkdown("# Title #\n\n## User ##\nHi\n## Assistant #\t\nDone").messages).toEqual([{ role: "user", content: "Hi\n" }, { role: "assistant", content: "Done" }])
+    expect(parseMarkdown("## User\n## User#\nHi").messages).toHaveLength(1)
+  })
   test("rejects unsupported preambles rather than losing content", () => {
     expect(() => parseMarkdown("Forgotten text\n\n## User\nhi")).toThrow("precede")
     expect(() => parseMarkdown("# Title")).toThrow("Expected top-level")

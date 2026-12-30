@@ -4,20 +4,24 @@ import { desktop } from "../test/desktop-host"
 import { transcript } from "../test/fixtures"
 import { startServer } from "./server"
 
-test("Desktop source uses local RPC and imports files, paste and cross-server sessions with recovery", async () => {
+test("Desktop source uses local RPC and imports files, paste and cross-server sessions, and edits in place with recovery", async () => {
   const local = await startServer(undefined, [process.cwd()])
   let remote: typeof local | undefined
   try {
-    let interrupt = false
+    let interrupt = false, intercept: ((call: string, body: any) => object | undefined) | undefined
     async function RequestAsync(method: string, path: string, body: any, options: any) {
       const server = options.server === "local" ? local : remote!
       const url = new URL(path, server.url)
       if (options.directory) url.searchParams.set("location[directory]", options.directory)
       if (interrupt && path.endsWith("/export")) return { ok: false, status: 0, error: "fixture disconnected" }
+      const reply = intercept?.(`${method} ${url.pathname}`, body)
+      if (reply) return reply as any
       const r = await fetch(url, {
         method, headers: { ...server.headers, "content-type": "application/json" }, body: JSON.stringify(body),
       })
-      return { ok: r.ok, status: r.status, json: await r.json() as any }
+      // Deletion and updates answer 204 without a body.
+      const text = await r.text()
+      return { ok: r.ok, status: r.status, json: text ? JSON.parse(text) : undefined }
     }
     // Discovery is asynchronous. Wait for the default location used by the
     // GUI, which can have a different canonical path on Windows.
@@ -114,16 +118,75 @@ test("Desktop source uses local RPC and imports files, paste and cross-server se
     expect(h.editors[3].Text()).toBe("")
     cancel = false
     edit = true
+    const { client } = local
+    const read = (sessionID: string) => client.experimental.session.export({ sessionID })
+    const list = async () => (await client.session.list({ limit: 100 })).data.map(session => session.id).sort()
+    // What the user sees of a session. An import restamps only `updated`.
+    const stored = async (id: string) => { const { info, messages } = await read(id); return { info: { ...info, time: { ...info.time, updated: 0 } }, messages } }
+    const { info, messages } = await read(first.sessionID)
+    const [child, grandchild] = [`${first.sessionID}Child`, `${first.sessionID}Nested`]
+    for (const [id, parentID] of [[child, first.sessionID], [grandchild, child]] as const) {
+      await client.experimental.session.import({ info: { ...info, id, parentID, title: `Subagent ${id}` }, messages: messages.map((m, i) => ({ ...m, id: `msg_${id}${i}` })), location: info.location })
+    }
+    await client.experimental.session.instructions.entry.put({ sessionID: first.sessionID, key: "style", value: "brief" })
+    const children = async () => [await stored(child), await stored(grandchild)]
+    const [sessions, subagents, original, imports] = [await list(), await children(), await stored(first.sessionID), structuredClone(h.stores["history-v1"])]
+    const tab = h.tabs.findIndex(tab => tab.sessionId === first.sessionID)
+
+    // The server stops accepting the session after the original was deleted.
+    let deleted = false
+    intercept = call => {
+      if (call.startsWith("DELETE")) deleted = true
+      else if (deleted && call.endsWith("/session/import")) { intercept = undefined; return { ok: false, status: 500, json: { message: "fixture disk full" } } }
+      return undefined
+    }
+    h.choices.push(first.sessionID)
+    await h.commands.edit.run()
+    expect(deleted).toBe(true)
+    expect(h.errors.pop()).toContain("The original session was restored")
+    expect(await list()).toEqual(sessions)
+    expect(await stored(first.sessionID)).toEqual(original)
+    expect(await children()).toEqual(subagents)
+
+    // The connection never comes back, as if the app was closed mid-save.
+    deleted = false
+    intercept = call => {
+      if (call.startsWith("DELETE")) deleted = true
+      return deleted && call.endsWith("/session/import") ? { ok: false, status: 500, json: { message: "fixture disk full" } } : undefined
+    }
+    h.choices.push(first.sessionID)
+    await h.commands.edit.run()
+    const lost = h.errors.pop()!
+    expect(lost).toContain("/import recover")
+    expect(await list()).toEqual(sessions.filter(id => ![first.sessionID, child, grandchild].includes(id)))
+    intercept = undefined
+    const { backups } = (await RequestAsync("POST", "/api/rpc/opencode-import/backup-list", { input: {} }, { server: "local" })).json.output.value
+    const unfinished = backups.filter((backup: any) => !backup.done)
+    expect(unfinished).toHaveLength(1)
+    expect(lost).toContain(unfinished[0].path)
+    expect(unfinished[0].path).toStartWith(local.directory)
+    h.choices.push(unfinished[0].id, "recover")
+    await h.commands.recover.run()
+    expect(h.errors).toEqual([])
+    expect(await list()).toEqual(sessions)
+    expect(await stored(first.sessionID)).toEqual(original)
+    expect(await children()).toEqual(subagents)
+
     h.choices.push(first.sessionID)
     await h.commands.edit.run()
     expect(h.errors).toEqual([])
-    const saved = h.stores["history-v1"][0]
-    expect(saved.sessionID).not.toBe(first.sessionID)
-    const savedCopy = await local.client.experimental.session.export({ sessionID: saved.sessionID })
-    expect(savedCopy.messages[0]).toMatchObject({ text: "Edited question" })
-    expect(savedCopy.messages[1]).toMatchObject({ type: "system", text: "Saved project update" })
-    expect(savedCopy.messages[2]).toMatchObject({ type: "assistant" })
-    expect((await local.client.experimental.session.export({ sessionID: first.sessionID })).messages[0]).toMatchObject({ text: transcript.messages[0]!.content })
+    expect(h.toasts.at(-1)).toBe("Session saved")
+    expect(await list()).toEqual(sessions)
+    expect(h.stores["history-v1"]).toEqual(imports)
+    expect(h.tabs.findIndex(tab => tab.sessionId === first.sessionID)).toBe(tab)
+    const saved = await read(first.sessionID)
+    expect(saved.info).toMatchObject({ id: info.id, title: info.title!, time: { created: info.time.created } })
+    expect(saved.messages).toHaveLength(original.messages.length + 1)
+    expect(saved.messages[0]).toMatchObject({ id: original.messages[0]!.id, text: "Edited question" })
+    expect(saved.messages[1]).toMatchObject({ type: "system", text: "Saved project update" })
+    expect(saved.messages.slice(2)).toEqual(original.messages.slice(1))
+    expect(await children()).toEqual(subagents)
+    expect(await client.experimental.session.instructions.entry.list({ sessionID: first.sessionID })).toEqual([{ key: "style", value: "brief" }])
     edit = false
     const chat = (title: string) => ({
       title, current_node: "a", mapping: { a: { parent: null, message: {

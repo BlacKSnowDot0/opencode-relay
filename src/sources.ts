@@ -1,3 +1,4 @@
+import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve, join } from "node:path"
@@ -19,7 +20,8 @@ export async function readSource(input: string, options: { maxBytes?: number; si
   let file
   try {
     options.signal?.throwIfAborted()
-    file = await open(path, "r")
+    // Without O_NONBLOCK (absent on Windows), opening a named pipe waits for a writer.
+    file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     const stat = await file.stat()
     if (!stat.isFile()) fail("not_file", "Expected a regular file", path, 2)
     if (stat.size > limit) fail("too_large", `File exceeds the ${limit} byte limit`, path)
@@ -31,7 +33,7 @@ export async function readSource(input: string, options: { maxBytes?: number; si
       if (!bytesRead) break
       total += bytesRead
     }
-    if (total > stat.size) fail("file_changed", "File changed while reading; retry the import", path)
+    if (total !== stat.size) fail("file_changed", "File changed while reading; retry the import", path)
     let text: string
     try { text = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, total)) }
     catch { fail("encoding", "Save the transcript as UTF-8", path) }

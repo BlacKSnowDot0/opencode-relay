@@ -5,13 +5,16 @@ import { parseArguments } from "./arguments"
 import { errorMessage } from "./errors"
 import { parseDocument } from "./formats/detect"
 import { ConversationChoice } from "./formats/external"
+import { Backups, type BackupInput } from "./backup"
+import { replaceHistory } from "./replace"
 import { editedCopy, review, type Addition } from "./review"
 import { OpenCodeAdapter, type Registry } from "./opencode-adapter"
 import { checkSize, DEFAULT_MAX_BYTES } from "./sources"
 import { fingerprint, prepareImport } from "./transfer"
 
-// Pure transformations only. RPC callers cannot read local paths, access
-// credentials or direct the server to make requests on their behalf.
+// Every method is a pure transformation except `backup-*`, which only touches
+// Relay's own backup directory: callers pass generated IDs, never paths. No
+// method reads other files, credentials or makes requests on a caller's behalf.
 const object = { type: "object" } as const
 const string = { type: "string" } as const
 const source = { text: string, path: string, choice: { type: "integer", minimum: 0 } } as const
@@ -29,13 +32,25 @@ const rpc = Rpc.define({
       },
       output: object,
     },
+    replace: { input: { ...object, properties: { text: string, changes: object, additions: { type: "array", items: object }, title: string }, required: ["text"] }, output: object },
+    "backup-write": {
+      input: {
+        ...object,
+        properties: { sessions: { type: "array", items: object, minItems: 1 }, serverID: string, serverLabel: string, extras: object },
+        required: ["sessions", "serverID"],
+      },
+      output: object,
+    },
+    "backup-list": { input: object, output: object },
+    "backup-read": { input: { ...object, properties: { id: string }, required: ["id"] }, output: object },
+    "backup-done": { input: { ...object, properties: { id: string }, required: ["id"] }, output: object },
   },
   events: {},
 })
 
-function result(run: () => object) {
+async function result(run: () => object | Promise<object>) {
   // RPC validates before serialization; omit optional undefined fields.
-  try { return { value: JSON.parse(JSON.stringify(run())) } }
+  try { return { value: JSON.parse(JSON.stringify(await run())) } }
   catch (error) { return { error: errorMessage(error) } }
 }
 
@@ -49,6 +64,8 @@ export default Plugin.define({
       checkSize(text, limit)
       return parseDocument(text, path, choice)
     }
+    const backups = new Backups()
+    const backupID = (input: unknown) => (input as { id: string }).id
     await ctx.rpc.register(rpc, {
       args: async input => result(() => parseArguments((input as { raw: string }).raw)),
       digest: async input => result(() => ({ hash: fingerprint((input as { value: unknown }).value) })),
@@ -74,6 +91,21 @@ export default Plugin.define({
         prepared.pending.format = document.format
         return prepared
       }),
+      replace: async input => result(() => {
+        const document = read(input)
+        if (document.format !== "native") throw new Error("Only an OpenCode session can be edited in place")
+        const { changes, additions, title } = input as { changes?: Record<string, string | null>; additions?: Addition[]; title?: string }
+        const replacement = replaceHistory(document.data, changes, additions, title)
+        checkSize(JSON.stringify(replacement.data), limit as number)
+        return replacement
+      }),
+      "backup-write": async input => result(() => backups.write(input as BackupInput)),
+      "backup-list": async () => result(async () => ({ backups: await backups.list() })),
+      "backup-read": async input => result(async () => {
+        const { sessions, extras } = await backups.read(backupID(input))
+        return { sessions, extras }
+      }),
+      "backup-done": async input => result(async () => { await backups.done(backupID(input)); return {} }),
     })
   },
 })

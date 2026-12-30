@@ -31,7 +31,7 @@ const reader = (async () => {
 })()
 const plain = () => output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
 const showsSince = (offset: number, text: string) => output.slice(offset).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "").replace(/\s+/g, "").includes(text.replace(/\s+/g, ""))
-// OpenCode 2.4.1 draws styled titles and key hints without literal spaces in the
+// OpenCode draws styled titles and key hints without literal spaces in the
 // output stream ("PasteJSONorMarkdown"), so compare with whitespace removed.
 const shows = (text: string) => plain().replace(/\s+/g, "").includes(text.replace(/\s+/g, ""))
 async function waitFor(check: () => boolean | Promise<boolean>, description: string, timeout = 30_000) {
@@ -94,7 +94,47 @@ try {
   await send("/import history\r")
   await waitFor(() => showsSince(empty, "No import history"), "history empties")
   if (await fileImports() !== 2) throw new Error("Removing history entries deleted imported sessions")
-  console.log("TUI smoke passed: plugin loaded, file imported from home, history displayed, multiline paste imported from a session, import history reopened/repeated/removed, zero generation requests.")
+  // Editing the open session saves it under the same ID and returns to it.
+  const sessionIDs = async () => (await server.client.session.list()).data.map(s => s.id).sort()
+  const editable = (await server.client.session.list()).data.filter(s => s.title === "Debugging the cache").sort((a, b) => b.time.created - a.time.created)[0]!
+  const child = await server.client.session.create({ location: { directory: server.project }, parentID: editable.id, title: "Subagent" } as never)
+  const listedBefore = await sessionIDs()
+  const step = async (keys: string, text: string) => {
+    const from = output.length
+    await send(keys)
+    await waitFor(() => showsSince(from, text), text)
+    await Bun.sleep(300)
+  }
+  // The space closes the completion list, where Enter would only complete the name.
+  await send("/import-edit ")
+  await Bun.sleep(300)
+  await step("\r", "Rename session")
+  await step("\x1b[B\x1b[B\r", "Edit text")
+  await step("\r", "Edit user message")
+  await step(" Edited in place.\r", "Save changes")
+  const savedAt = output.length
+  await send("\r")
+  const firstText = async (sessionID: string) => {
+    try { return ((await server.client.experimental.session.export({ sessionID })).messages[0] as { text?: string }).text ?? "" } catch { return "" }
+  }
+  await waitFor(async () => (await firstText(editable.id)).endsWith(" Edited in place."), "edit saved in place")
+  await waitFor(() => showsSince(savedAt, "Edited in place.") && showsSince(savedAt, "Let's inspect the update handler next"), "edited session shown again")
+  await waitFor(async () => JSON.stringify(await sessionIDs()) === JSON.stringify(listedBefore), "same sessions after the edit")
+  if ((await server.client.session.get({ sessionID: child.id })).parentID !== editable.id) throw new Error("Editing in place lost the subagent session")
+  if (server.requests.length) throw new Error("Editing in place unexpectedly generated a model request")
+  // The view has to be usable afterwards, not only drawn.
+  const continuedAt = output.length
+  await Bun.sleep(500)
+  await send("Continue from the edit.\r")
+  await waitFor(() => server.requests.some(r => JSON.stringify(r).includes("Continue from the edit.") && JSON.stringify(r).includes("Edited in place.")), "edited history sent to the model")
+  await waitFor(() => showsSince(continuedAt, "Fixture response"), "reply shown in the edited session")
+  await server.client.experimental.session.wait({ sessionID: editable.id })
+  await Bun.sleep(500)
+  await send("/undo")
+  await Bun.sleep(1000)
+  await send("\r")
+  await waitFor(async () => Boolean((await server.client.session.get({ sessionID: editable.id })).revert), "/undo after an edit")
+  console.log("TUI smoke passed: plugin loaded, file imported from home, history displayed, multiline paste imported from a session, import history reopened/repeated/removed, zero generation requests, open session edited in place, continued and undone.")
 } finally {
   await writeFile(join(artifacts, "tui-smoke.txt"), plain())
   terminal.stdin.write(JSON.stringify({ kill: true }) + "\n")

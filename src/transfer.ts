@@ -7,7 +7,7 @@ import { fail, isRecord } from "./errors"
 
 export const META = "opencode-import"
 
-const ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+export const ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 let lastIDTimestamp = 0
 let idCounter = 0
 
@@ -44,7 +44,7 @@ export function fingerprint(value: unknown): string {
   return createHash("sha256").update(canonical(value)).digest("hex")
 }
 
-// `firstToken` sits on assistant messages in OpenCode 2.4.1 (absent in 2.2.0).
+// `firstToken` sits on assistant messages; sessions exported before 2.4 lack it.
 const TIME_KEYS = new Set(["created", "completed", "streamed", "ran", "firstToken"])
 
 // Visit every `time` record's timestamp fields (message, reasoning, tool,
@@ -71,6 +71,17 @@ function rebaseTimes(messages: SessionMessageInfo[], now: number): number {
   if (shift === 0) return 0
   for (const message of messages) walkTimes(message, (record, key) => { record[key] = (record[key] as number) + shift })
   return shift
+}
+
+type ToolPart = Extract<Extract<SessionMessageInfo, { type: "assistant" }>["content"][number], { type: "tool" }>
+
+// Hosted calls only replay with their provider state, so history without it keeps them as text.
+export function hostedText(part: ToolPart, label = "Imported hosted tool") {
+  const { state } = part
+  const result = state.status === "running" || state.status === "streaming"
+    ? "Interrupted before a result was recorded."
+    : [state.status === "error" ? state.error.message : "", ...(state.content ?? []).map(content => content.type === "text" ? content.text : `[File: ${content.name ?? content.mime}] ${content.uri}`)].filter(Boolean).join("\n")
+  return { type: "text" as const, text: `[${label}: ${part.name} (${part.id})]\nInput: ${typeof state.input === "string" ? state.input : canonical(state.input)}\nResult:\n${result}` }
 }
 
 function normalizeMessage(source: SessionMessageInfo, now: number, notes: Set<string>, model: Destination["model"]): SessionMessageInfo {
@@ -101,12 +112,14 @@ function normalizeMessage(source: SessionMessageInfo, now: number, notes: Set<st
     archive("native", message.native)
     archive("providerState", legacyAssistant.providerState)
     archive("retry", message.retry)
+    archive("credentialID", message.credentialID)
     if (message.snapshot) notes.add("Filesystem snapshot references were archived as provenance; file undo is unavailable for imported turns.")
     if (message.native || legacyAssistant.providerState !== undefined) notes.add("Provider continuation state was archived; the next turn uses the destination model.")
     delete message.snapshot
     delete message.native
     delete legacyAssistant.providerState
     delete message.retry
+    delete message.credentialID
     const contentState: Record<string, JsonValue> = {}
     message.content = message.content.map((part, index) => {
       if (part.type === "tool") {
@@ -114,12 +127,7 @@ function normalizeMessage(source: SessionMessageInfo, now: number, notes: Set<st
         if (part.executed === true) {
           contentState[`${index}.hosted`] = structuredClone(part)
           notes.add("Provider-hosted tool calls were converted to historical text so they can continue on the destination model.")
-          const state = part.state
-          const input = state.input
-          const result = state.status === "running" || state.status === "streaming"
-            ? "Interrupted before a result was recorded."
-            : [state.status === "error" ? state.error.message : "", ...(state.content ?? []).map(content => content.type === "text" ? content.text : `[File: ${content.name ?? content.mime}] ${content.uri}`)].filter(Boolean).join("\n")
-          return { type: "text" as const, text: `[Imported hosted tool: ${part.name} (${part.id})]\nInput: ${typeof input === "string" ? input : canonical(input)}\nResult:\n${result}` }
+          return hostedText(part)
         }
         if (part.native) {
           contentState[String(index)] = structuredClone(part.native)
@@ -203,9 +211,11 @@ function normalizeMessage(source: SessionMessageInfo, now: number, notes: Set<st
         notes.add("Provider-native or empty checkpoints were made non-bounding; continuation uses the preceding transcript and any earlier text summary.")
       } else {
         archive("native", message.native)
+        archive("credentialID", message.credentialID)
         archive("providerState", legacyCompaction.providerState)
         if (message.native || legacyCompaction.providerState !== undefined) notes.add("Compaction provider state was archived; its text summary remains active.")
         delete message.native
+        delete message.credentialID
         delete legacyCompaction.providerState
         delete legacyCompaction.providerContext
       }

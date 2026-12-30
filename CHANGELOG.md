@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.7.0 — Edit the session itself
+
+- `/import-edit` now saves to the session you are editing, under the same ID, instead of creating a copy. Its subagent sessions, attachments and later turns stay. Use `/import session ses_example` to edit a copy.
+- Relay backs up the originals before replacing anything, puts them back if saving fails, and offers unfinished edits in `/import recover`. Backups contain the full conversation and stay on your machine.
+- Relay refuses to edit a session when something could not be restored, such as queued messages, background jobs or `/btw` side threads.
+- Excluding a row while editing a session removes only that row and keeps the other tool calls. Importing a native copy with exclusions still creates a text-only session.
+- **Requires OpenCode 2.7.0 or a later 2.x release.** Desktop uses GUI contract 1.23. Exports from older 2.x versions still import.
+- Claude Code and Codex imports leave out rewound turns, local command output and injected context. ChatGPT imports include voice transcriptions, and Oh My Pi imports find the session name.
+- Fix apostrophes in unquoted paths, closed Markdown headings such as `## User ##`, line numbers in JSONL errors, and named pipes that hung an import.
+- Adding a message at the end no longer disables the last summary, and the session picker no longer offers an empty last page.
+
 ## 0.6.0 — Edit saved tool results
 
 - Insert user and assistant messages before or after a turn. Native sessions also support adding and editing saved system updates and revising synthetic messages.

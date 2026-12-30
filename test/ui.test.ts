@@ -1,17 +1,25 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
 import { rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { Plugin } from "@opencode/plugin/tui"
 import type { KeymapLayer, KeymapCommand } from "@opencode/plugin/tui/context"
+import { Backups } from "../src/backup"
 import { setup } from "../src/ui"
 import { fakeClient } from "./fake-client"
-import { destination, transcript } from "./fixtures"
+import { destination, nativeFixture, transcript } from "./fixtures"
 import type { RecentImport } from "../src/types"
 import type { SessionMessageInfo } from "@opencode/client"
 
+const directories: string[] = []
+afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }) })
+
 function harness() {
   const fake = fakeClient()
+  const directory = mkdtempSync(join(tmpdir(), "relay-ui-"))
+  directories.push(directory)
+  const backups = new Backups(join(directory, "backups"))
   const memory = new Map<string, object>()
   const durable = new Map<string, object>()
   const layers: KeymapLayer[] = []
@@ -24,7 +32,7 @@ function harness() {
   const messages = new Map<string, SessionMessageInfo[]>()
   const viewEvents: string[] = []
   const dialogState = { clears: 0, hold: false, opened: 0 }
-  const viewState = { gate: undefined as Promise<void> | undefined, tabs: false }
+  const viewState = { gate: undefined as Promise<void> | undefined, tabs: false, route: undefined as string | undefined, confirm: true, moves: [] as unknown[] }
   let navigationFails = false
   const storage = (map: Map<string, object>, durable = false) => (key: string, { initial }: { initial: object }) => {
     if (!map.has(key)) map.set(key, structuredClone(initial))
@@ -44,12 +52,19 @@ function harness() {
     client: fake.client, options: {}, location: destination.location,
     storage: { memory: storage(memory), store: storage(durable, true) },
     keymap: { layer: (factory: () => KeymapLayer) => layers.push(factory()) },
-    data: { session: {
+    data: { on: (type: string, handler: (event: unknown) => void) => {
+      const listener = (event: { type: string; sessionID: string }) => {
+        if (event.type === "session.deleted") messages.delete(event.sessionID)
+        if (event.type === type) handler({ type, data: { sessionID: event.sessionID } })
+      }
+      fake.listeners.add(listener)
+      return () => fake.listeners.delete(listener)
+    }, session: {
       invalidate() { viewEvents.push("info.invalidate") }, get() {},
       async sync() { viewEvents.push("info.sync") },
       message: {
         list: (id: string) => messages.get(id) ?? [],
-        invalidate() { viewEvents.push("messages.invalidate") },
+        invalidate(id: string) { messages.delete(id); viewEvents.push("messages.invalidate") },
         async sync(id: string) { await viewState.gate; messages.set(id, structuredClone(fake.sessions.get(id)!.messages)); viewEvents.push("messages.sync") },
       },
       pending: { invalidate() {}, async sync() {} },
@@ -58,17 +73,18 @@ function harness() {
       dialog: {
         select: (options: any) => { selectOptions.push(options); return held(selections.shift()) },
         prompt: () => held(prompts.shift()),
+        confirm: () => held(viewState.confirm),
         alert: (options: any) => { alerts.push(options.message); return held(undefined) },
         clear() { dialogState.clears++ },
       },
       toast: { show: (toast: typeof toasts[number]) => toasts.push(toast) },
-      tabs: { enabled: () => viewState.tabs, focus: (id: string) => { navigate(id); return true } }, model: { current: () => ({ providerID: "fixture", modelID: "echo" }) },
-      router: { current: () => ({ type: "home" }), navigate: ({ sessionID }: { sessionID: string }) => navigate(sessionID) },
+      tabs: { enabled: () => viewState.tabs, list: () => [{ sessionID: "ses_other" }, { sessionID: viewState.route }], move: (...input: unknown[]) => { viewState.moves.push(input); return true }, focus: (id: string) => { navigate(id); return true } }, model: { current: () => ({ providerID: "fixture", modelID: "echo" }) },
+      router: { current: () => viewState.route ? { type: "session", sessionID: viewState.route } : { type: "home" }, navigate: ({ sessionID }: { sessionID: string }) => navigate(sessionID) },
     },
   } as unknown as Plugin.Context
-  const cleanup = setup(context)
+  const cleanup = setup(context, backups)
   const command = layers[0]!.commands![0] as KeymapCommand
-  return { ...fake, context, cleanup, command, layers, prompts, selections, selectOptions, alerts, navigations, toasts, memory, durable, messages, viewEvents, viewState, dialogState, failNavigation: () => { navigationFails = true } }
+  return { ...fake, backups, context, cleanup, command, layers, prompts, selections, selectOptions, alerts, navigations, toasts, memory, durable, messages, viewEvents, viewState, dialogState, failNavigation: () => { navigationFails = true } }
 }
 
 test("TUI adds and revises a system update before an existing tool result", async () => {
@@ -208,7 +224,7 @@ test("double submission and reload cleanup do not start extra imports", async ()
   // Wait until the first command actually reaches the mocked persistence boundary.
   while (ui.calls.imports === 0) await Bun.sleep(1)
   ui.cleanup()
-  const secondCleanup = setup(ui.context)
+  const secondCleanup = setup(ui.context, ui.backups)
   release()
   await first
   expect(ui.calls.imports).toBe(1)
@@ -356,7 +372,7 @@ test("recovery records the recovered import in history", async () => {
   ui.controls.beforeExport = undefined
   ui.controls.loseResponse = false
   ui.cleanup()
-  const again = setup(ui.context)
+  const again = setup(ui.context, ui.backups)
   ui.selections.push(operationID)
   await ui.layers[1]!.commands![0]!.run("recover")
   const entries = Object.values(storedHistory(ui))
@@ -365,3 +381,136 @@ test("recovery records the recovered import in history", async () => {
   again()
 })
 
+
+const editCommand = (ui: Ui) => ui.layers[0]!.commands![2]!
+function opened(ui: Ui) {
+  ui.controls.strict = true
+  const source = nativeFixture()
+  delete source.info.parentID
+  source.info.projectID = destination.projectID
+  ui.sessions.set(source.info.id, source)
+  const child = structuredClone(source)
+  Object.assign(child.info, { id: "ses_child", parentID: source.info.id, title: "Child" })
+  child.messages = child.messages.map(message => ({ ...message, id: `${message.id}_child` }))
+  ui.sessions.set(child.info.id, child)
+  ui.viewState.route = source.info.id
+  return { source: structuredClone(source), child: structuredClone(child) }
+}
+
+test("/import-edit saves into the open session, with its subagents, and returns to it", async () => {
+  const ui = harness()
+  const { source, child } = opened(ui)
+  ui.viewState.tabs = true
+  ui.selections.push("0", "edit", "2", "exclude", "rename", "save")
+  ui.prompts.push("Inspect it again", "Renamed")
+  await editCommand(ui).run()
+  expect([...ui.sessions.keys()]).toEqual([source.info.id, child.info.id])
+  const saved = ui.sessions.get(source.info.id)!
+  expect(saved.info).toMatchObject({ id: source.info.id, title: "Renamed" })
+  expect(saved.messages[0]).toMatchObject({ id: "msg_user", text: "Inspect it again" })
+  expect(JSON.stringify(saved)).not.toContain("call_source")
+  expect(ui.sessions.get(child.info.id)).toEqual(child)
+  expect(ui.navigations).toEqual([source.info.id])
+  expect(ui.viewState.moves).toEqual([[source.info.id, 1]])
+  // The child's cache was marked complete while empty, so it is refreshed too.
+  expect(ui.viewEvents.filter(event => event === "messages.invalidate")).toHaveLength(2)
+  expect(ui.toasts.at(-1)).toMatchObject({ title: "Saved", message: "Renamed" })
+  expect(ui.durable.get("history-v1")).toEqual({ entries: {} })
+  expect(ui.durable.get("pending-v1")).toEqual({ entries: {} })
+  expect((await ui.backups.list()).map(entry => entry.done)).toEqual([true])
+  expect(JSON.stringify(ui.selectOptions)).not.toMatch(/copy/i)
+  ui.cleanup()
+})
+
+test("/import-edit offers nothing to save until something changed", async () => {
+  const ui = harness()
+  opened(ui)
+  ui.selections.push(undefined)
+  await editCommand(ui).run()
+  expect(ui.selectOptions[0].options.some((option: any) => option.value === "save")).toBe(false)
+  expect(ui.calls.removes).toBe(0)
+  ui.cleanup()
+})
+
+test("a session picked from the list or named by ID is edited in place, and a file is imported", async () => {
+  const ui = harness()
+  const { source } = opened(ui)
+  ui.viewState.route = undefined
+  ui.selections.push("session", source.info.id, "0", "edit", "save")
+  ui.prompts.push("From the list")
+  await editCommand(ui).run()
+  expect(ui.selectOptions[0].options[0]).toMatchObject({ value: "session" })
+  expect(ui.sessions.get(source.info.id)!.messages[0]).toMatchObject({ text: "From the list" })
+  ui.selections.push("0", "edit", "save")
+  ui.prompts.push("By ID")
+  await editCommand(ui).run(`session ${source.info.id}`)
+  expect(ui.sessions.get(source.info.id)!.messages[0]).toMatchObject({ text: "By ID" })
+  expect(ui.sessions.size).toBe(2)
+  ui.selections.push("save")
+  await editCommand(ui).run("examples/pricing.json")
+  expect(ui.sessions.size).toBe(3)
+  ui.cleanup()
+})
+
+test("a session that cannot be restored in full is refused before editing starts", async () => {
+  const ui = harness()
+  const { source } = opened(ui)
+  ui.controls.sides = { ses_child: [{ id: "ses_side" }] }
+  await editCommand(ui).run()
+  expect(ui.selectOptions).toHaveLength(0)
+  expect(ui.toasts.at(-1)!.title).toBe("The edit was not saved")
+  expect(ui.toasts.at(-1)!.message).toStartWith("Its subagent session")
+  expect(ui.sessions.get(source.info.id)).toEqual(source)
+  ui.cleanup()
+})
+
+test("a failed save returns to the restored session", async () => {
+  const ui = harness()
+  const { source, child } = opened(ui)
+  let imports = 0
+  ui.controls.beforeImport = async () => { if (imports++ === 0) throw Object.assign(new Error("Rejected"), { _tag: "InvalidRequestError" }) }
+  ui.selections.push("0", "edit", "save")
+  ui.prompts.push("Rejected")
+  await editCommand(ui).run()
+  expect(ui.toasts.at(-1)!.message).toContain("original session was restored. Rejected")
+  expect(ui.navigations).toEqual([source.info.id])
+  expect(ui.sessions.get(source.info.id)).toEqual(source)
+  expect(ui.sessions.get(child.info.id)).toEqual(child)
+  ui.cleanup()
+})
+
+test("cancelling while the session is being replaced still finishes and reopens it", async () => {
+  const ui = harness()
+  const { source } = opened(ui)
+  ui.controls.beforeRemove = async () => { ui.layers[0]!.commands![1]!.run() }
+  ui.selections.push("0", "edit", "save")
+  ui.prompts.push("Finished anyway")
+  await editCommand(ui).run()
+  expect(ui.sessions.get(source.info.id)!.messages[0]).toMatchObject({ text: "Finished anyway" })
+  expect(ui.navigations).toEqual([source.info.id])
+  expect(ui.toasts.at(-1)!.title).toBe("Saved")
+  ui.cleanup()
+})
+
+test("/import recover restores a session from an unfinished edit", async () => {
+  const ui = harness()
+  const { source, child } = opened(ui)
+  ui.sessions.clear()
+  const { id, path } = await ui.backups.write({ sessions: [source, child], serverID: "local" })
+  ui.viewState.route = undefined
+  ui.viewState.confirm = false
+  ui.selections.push(id)
+  await ui.command.run("recover")
+  expect(ui.sessions.size).toBe(0)
+  ui.viewState.confirm = true
+  ui.selections.push("recover", id)
+  await ui.command.run()
+  expect(ui.sessions.get(source.info.id)).toEqual(source)
+  expect(ui.sessions.get(child.info.id)).toEqual(child)
+  expect(ui.navigations).toEqual([source.info.id])
+  expect(await ui.backups.list()).toMatchObject([{ path, done: true }])
+  ui.selections.push(undefined)
+  await ui.command.run("recover")
+  expect(ui.toasts.at(-1)!.message).toBe("No unfinished imports or edits")
+  ui.cleanup()
+})
